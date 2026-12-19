@@ -1,8 +1,8 @@
 # swmm5-xsect-rattle
 
-EPA SWMM 5.2.4's circular cross-section lookup, ported to [Rattle](https://github.com/anthropics/rattle) (Anthropic's verified Rust-like language, research preview released 17 December 2026), with a spec in AnTT that is checked against EPA's compiled C bit for bit.
+EPA SWMM 5.2.4's circular cross-section lookup, the egg-shape slope routine and circular critical depth, ported to [Rattle](https://github.com/anthropics/rattle) (Anthropic's verified Rust-like language, research preview released 17 December 2026), with a spec in AnTT that is checked against EPA's compiled C bit for bit.
 
-This is step 1 of putting SWMM5 under Rattle: the table `lookup()` in `src/solver/xsect.c` that every circular and force-main conduit uses for area, depth and hydraulic radius.
+This is step 1 of putting SWMM5 under Rattle: the table `lookup()` in `src/solver/xsect.c` that every circular and force-main conduit uses for area, depth and hydraulic radius, and the two other places in `xsect.c` with the same unguarded table-index cast, `tabular_getdSdA()` and the critical-depth enumeration `getYcritEnum()`.
 
 ## What is checked, and what is not yet
 
@@ -13,8 +13,11 @@ This is step 1 of putting SWMM5 under Rattle: the table `lookup()` in `src/solve
 | `lookup_guarded`, EPA's lookup with the CRASH-07 guard, gives the same bits as the patched C at 299 inputs per table (897 cases), including NaN, ±inf, negatives, -0.0, 10¹² and 5×10²⁷ | **Checked by AnTT**, same way |
 | The three circular tables meet the port's table bound; the port's domain lies inside the range where EPA's `(int)` cast is defined | **Checked by AnTT** |
 | x = -1, -0.0, NaN, +inf and 10¹² lie outside the domain, and at x = -1 EPA's index is -50 | **Checked by AnTT** |
-| `rattle/src/lib.rt`: the Rattle port with `requires`/`ensures` contracts | **Written, not yet compiled.** The Rattle compiler needs a 4 to 6 hour bootstrap on 12 cores and 32 GiB; this session had 2 cores and 7 GiB |
-| `rattle/proofs/`: the program-level proofs (no NaN, the cast fits, the code computes the spec) | **Not done.** Only the default tactic is set; the float goals are listed in `proofs/Lib.antt` |
+| `tabular_getdSdA()` on S_Egg: the spec gives EPA's bits on 126 cases (six egg sizes, 0.5 to 10 ft), and the guarded spec gives the CRASH-07 patched bits on 168 (adding NaN, ±inf, negatives, -0.0, 10³⁰⁰) | **Checked by AnTT** |
+| Critical depth of a circular conduit (`xsect_getYcrit` → `getYcritEnum` → `getQcritical`, with `sqrt` and the A_Circ and W_Circ lookups): EPA's bits on 156 cases (six diameters, flows from 10⁻¹² to 10 times the full-pipe critical flow, zero, negative, +inf), and the guarded version's on 168 (adding NaN flows). The first estimate `1.01·(q²/g/yFull)^¼` is an input, because C's `pow()` is not correctly rounded | **Checked by AnTT** |
+| EPA's critical-depth cap lets a NaN estimate through to the cast; CRASH-07's cap does not | **Checked by AnTT** |
+| `rattle/src/lib.rt`: the Rattle port (10 functions) with `requires`/`ensures` contracts | **Written, not yet compiled.** The Rattle compiler needs a 4 to 6 hour bootstrap on 12 cores and 32 GiB; this session had 2 cores and 7 GiB |
+| `rattle/proofs/`: the program-level proofs (no NaN, the cast fits, the code computes the spec) | **Not done.** Only the default tactic is set; the float goals are listed in `proofs/Lib.antt`, and `proofs/Invariants.antt` drafts the two loop invariants of `ycrit_enum` as comments |
 
 So the spec is pinned to EPA's real behaviour. The port has not yet been proved to meet that spec.
 
@@ -54,6 +57,30 @@ CRASH-07's fix adds two lines to `lookup()`:
 
 `lookup_guarded` in `rattle/src/lib.rt` is those two lines and a call to `lookup`. Its contract asks nothing of `x`: past the guards, 0 < x ≤ 1, which is exactly what `lookup`'s `domain` clause wants. The spec `lookup_guarded` matches the patched C bit for bit on all 897 cases. Writing the first guard the obvious C way, `if ( x < 0.0 )`, which a NaN passes, makes the check fail on all three tables. On the 279 distinct ordinary inputs the guarded and stock C give identical bits, as CRASH-07 says.
 
+## The other two casts: slope and critical depth
+
+CRASH-07 finds the same cast in two more places in 5.2.4's `xsect.c`.
+
+`tabular_getdSdA()`, line 1441, used by egg, horseshoe, gothic and the other table shapes:
+
+```c
+    i = (int)(alpha / delta);
+    if ( i >= nItems - 1 ) i = nItems - 2;
+```
+
+`getYcritEnum()`, line 1651, reached from `xsect_getYcrit()` for circular and most closed shapes:
+
+```c
+        y = 1.01 * pow(q2g / xsect->yFull, 1./4.);
+        if (y >= xsect->yFull) y = 0.97 * xsect->yFull;   // a NaN passes
+    ...
+    i1 = (int)(y0 / dy);
+```
+
+`c/xsect_part2.c` copies both routines and their callees verbatim from 5.2.4 (the area and width lookups cut to the circular case, and the `pow()` estimate passed in), stock and with `-DCRASH07`. The spec and the Rattle port follow them line by line, including both search loops of `getYcritEnum()`; the spec writes each loop as a function of how many passes are left.
+
+One result needs saying plainly. Swapping CRASH-07's NaN-safe cap for EPA's cap in the guarded critical-depth spec still matches every case, because in the spec a NaN estimate gives the same answer, depth 0, either way: AnTT's `to_signed` is a total function, while in C the cast is undefined behaviour. So for this routine bit agreement cannot show why the guard matters. What does is the Rattle cast obligation, and `Domain.antt` proves the two facts it rests on: EPA's cap returns a NaN for a NaN estimate, and CRASH-07's returns 0.97·yFull.
+
 ## How it was checked
 
 1. `c/lookup_epa.c` is EPA's `lookup()` copied verbatim, and `c/tables.h` holds A_Circ, Y_Circ and R_Circ copied from `xsect.dat`.
@@ -66,7 +93,7 @@ CRASH-07's fix adds two lines to `lookup()`:
 
    The spec is EPA's arithmetic exactly, not a close approximation.
 
-Checking takes about 2 seconds. AnTT's slow kernel, which Anthropic verified via Aeneas, rechecks all 5,540 items in about half a second. Both trust AnTT's native big-number extension (`nat`) for 896 answers.
+Checking takes about 2 seconds. AnTT's slow kernel, which Anthropic verified via Aeneas, rechecks all 5,621 items in under a second. Both trust AnTT's native big-number extension (`nat`) for 961 answers.
 
 ## Reproduce
 
@@ -86,11 +113,12 @@ On a machine with 12 cores and 32 GiB: `cd rattle/rattle && ./bootstrap.sh`, put
 ## Layout
 
 ```
-c/            EPA's lookup() verbatim, the CRASH-07 patched copy, the tables, the case generator,
-              cases.txt, cases_guarded.txt, crash_demo.c
-tools/        make_agreement.py: writes spec-check/src/Agreement.antt from the case files
+c/            EPA's lookup() verbatim, the CRASH-07 patched copy, tabular_getdSdA() and the critical-
+              depth routines (xsect_part2.c), the tables, the two case generators, the four case
+              files, crash_demo.c
+tools/        make_agreement.py: writes spec-check/src/Agreement.antt and Agreement2.antt from the case files
 rattle/       the Rattle crate: src/lib.rt, specs/Lib.antt, proofs/Lib.antt, BUILD.bazel
-spec-check/   AnTT project: Spec (link to rattle/specs/Lib.antt), Agreement, Domain
+spec-check/   AnTT project: Spec (link to rattle/specs/Lib.antt), Agreement, Agreement2, Domain
 check.sh      rebuilds the cases and runs both AnTT checks
 ```
 

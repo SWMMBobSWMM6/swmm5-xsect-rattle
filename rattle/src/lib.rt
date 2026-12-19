@@ -5,6 +5,11 @@
 
 #![targets("x86_64-linux")]
 
+use core::num::MaybeNan;
+
+/// Acceleration of gravity in the engine's internal US units (ft/s²), `GRAVITY` in consts.h.
+pub const GRAVITY: f64 = 32.2;
+
 /// EPA's `lookup()`, statement for statement and in C's order of operations.
 ///
 /// The one change from C: `i = (int)(x / delta)` becomes `(x / delta).trunc() as usize`. In C an
@@ -83,6 +88,179 @@ pub fn circ_area_of_depth(y: f64, y_full: f64, a_full: f64) -> f64
     a_full * lookup(y / y_full, &A_CIRC)
 }
 
+/// `tabular_getdSdA()` (xsect.c line 1424): slope of the section factor with respect to area,
+/// from a 51-entry table such as S_EGG. `i = (int)(alpha / delta)` is the same unguarded cast as
+/// in `lookup`, so the caller has to show alpha is in the domain.
+#[total]
+pub fn tabular_dsda(a: f64, a_full: f64, s_full: f64, table: &[f64; 51]) -> f64
+    requires args { specs.DsdaArgs a_full s_full a }
+    requires table_ok { specs.ModerateTable table.now }
+    ensures value { result ≡ specs.tabular_dsda table.now a_full s_full a }
+    ensures not_nan { specs.NotNan result }
+{
+    let alpha = a / a_full;
+    let delta = 1.0 / (51.0 - 1.0);
+
+    // --- find which segment of table contains alpha
+    let mut i = (alpha / delta).trunc() as usize;
+    if i >= 51 - 1 {
+        i = 51 - 2;
+    }
+
+    // --- compute slope from this interval of table
+    let dsda = (table[i + 1] - table[i]) / delta;
+
+    // --- convert slope to un-normalized value
+    dsda * s_full / a_full
+}
+
+/// `tabular_getdSdA()` with the CRASH-07 guard. `a` may be anything, NaN included, so alpha is a
+/// `MaybeNan` until the guards have ruled a NaN out.
+#[total]
+pub fn tabular_dsda_guarded(a: f64, a_full: f64, s_full: f64, table: &[f64; 51]) -> f64
+    requires shape { specs.DsdaShape a_full s_full }
+    requires table_ok { specs.ModerateTable table.now }
+    ensures value { result ≡ specs.tabular_dsda_guarded table.now a_full s_full a }
+    ensures not_nan { specs.NotNan result }
+{
+    let alpha = MaybeNan::new(a) / MaybeNan::new(a_full);
+    let delta = 1.0 / (51.0 - 1.0);
+
+    // --- find which segment of table contains alpha
+    //     (alpha outside 0-1, or NaN, cannot be converted to a table index)
+    let mut i: usize = 0;
+    if !(alpha > MaybeNan::new(0.0)) {
+        i = 0;
+    } else if alpha > MaybeNan::new(1.0) {
+        i = 51 - 2;
+    } else {
+        i = (alpha / MaybeNan::new(delta)).trunc() as usize;
+    }
+    if i >= 51 - 1 {
+        i = 51 - 2;
+    }
+    let dsda = (table[i + 1] - table[i]) / delta;
+    dsda * s_full / a_full
+}
+
+/// `xsect_getWofY` for CIRCULAR: top width at depth `y`.
+#[total]
+fn circ_width(y: f64, y_full: f64, w_max: f64) -> f64
+    requires { specs.WidthArgs y_full w_max }
+    requires depth { specs.InDomain (specs.ratio y y_full) }
+    ensures value { result ≡ specs.circ_width y_full w_max y }
+{
+    w_max * lookup(y / y_full, &W_CIRC)
+}
+
+/// `getQcritical()` with target 0: the critical flow a·√(g·a/w) at depth `yc`, or -0.0 where
+/// the width is not positive.
+#[total]
+fn qcrit(yc: f64, y_full: f64, a_full: f64, w_max: f64) -> f64
+    requires { specs.CircShape y_full a_full w_max }
+    requires depth { specs.InDomain (specs.ratio yc y_full) }
+    ensures value { result ≡ specs.qcrit y_full a_full w_max yc }
+{
+    let a = circ_area_of_depth(yc, y_full, a_full);
+    let w = circ_width(yc, y_full, w_max);
+    let mut qc = -0.0;
+    if w > 0.0 {
+        qc = a * (GRAVITY * a / w).sqrt() - 0.0;
+    }
+    qc
+}
+
+/// `getYcritEnum()` (xsect.c line 1634): critical depth by stepping through 25 depth increments
+/// from the increment that holds the estimate `y0`, then interpolating. `i1 = (int)(y0 / dy)` is
+/// the cast CRASH-07 reaches with a NaN flow; here the caller must show `y0` is in the domain.
+#[total]
+fn ycrit_enum(q: f64, y0: f64, y_full: f64, a_full: f64, w_max: f64) -> f64
+    requires { specs.CircShape y_full a_full w_max }
+    requires estimate { specs.InDomain y0 }
+    ensures value { result ≡ specs.ycrit_enum y_full a_full w_max q y0 }
+{
+    // --- divide cross section depth into 25 increments and
+    //     locate increment corresponding to initial guess y0
+    let dy = y_full / 25.0;
+    let i1 = (y0 / dy).trunc() as usize;
+
+    // --- evaluate critical flow at this increment
+    let mut q0 = qcrit((i1 as f64) * dy, y_full, a_full, w_max);
+    let mut yc;
+
+    // --- initial flow lies below target flow
+    if q0 < q {
+        // --- search each successive higher depth increment
+        yc = y_full;
+        let mut i = i1 + 1;
+        while i <= 25 {
+            let qc = qcrit((i as f64) * dy, y_full, a_full, w_max);
+            if qc >= q {
+                yc = ((q - q0) / (qc - q0) + ((i as f64) - 1.0)) * dy;
+                break;
+            }
+            q0 = qc;
+            i += 1;
+        }
+    }
+    // --- initial flow lies above target flow
+    else {
+        // --- search each successively lower depth increment
+        yc = 0.0;
+        let mut k = i1;
+        while k > 0 {
+            let i = k - 1;
+            let qc = qcrit((i as f64) * dy, y_full, a_full, w_max);
+            if qc < q {
+                yc = ((q - qc) / (q0 - qc) + (i as f64)) * dy;
+                break;
+            }
+            q0 = qc;
+            k -= 1;
+        }
+    }
+    yc
+}
+
+/// `xsect_getYcrit()` for CIRCULAR. `y_est` is the first estimate 1.01·(q²/g/yFull)^¼, which C
+/// gets from `pow()`; it comes in as an argument because `pow()` has no exact IEEE spec. EPA's
+/// cap, `if (y >= yFull)`, lets a NaN estimate through, so this version needs `y_est` in the domain.
+#[total]
+pub fn circ_ycrit(q: f64, y_est: f64, y_full: f64, a_full: f64, w_max: f64) -> f64
+    requires { specs.YcritArgs y_full a_full w_max q y_est }
+    ensures value { result ≡ specs.circ_ycrit specs.cap_epa y_full a_full w_max q y_est }
+{
+    let q2g = q * q / GRAVITY;
+    if q2g == 0.0 {
+        return 0.0;
+    }
+    let mut y = y_est;
+    if y >= y_full {
+        y = 0.97 * y_full;
+    }
+    y = ycrit_enum(q, y, y_full, a_full, w_max);
+    if y <= y_full { y } else { y_full }
+}
+
+/// `xsect_getYcrit()` for CIRCULAR with CRASH-07's cap, `if ( !(y < yFull) )`, which also catches a
+/// NaN estimate. `q` and `y_est` may be NaN; q²/g is a `MaybeNan` so a NaN flow is not an error.
+#[total]
+pub fn circ_ycrit_guarded(q: f64, y_est: f64, y_full: f64, a_full: f64, w_max: f64) -> f64
+    requires { specs.YcritArgsGuarded y_full a_full w_max q y_est }
+    ensures value { result ≡ specs.circ_ycrit specs.cap_guarded y_full a_full w_max q y_est }
+{
+    let q2g = MaybeNan::new(q) * MaybeNan::new(q) / MaybeNan::new(GRAVITY);
+    if q2g == MaybeNan::new(0.0) {
+        return 0.0;
+    }
+    let mut y = y_est;
+    if !(y < y_full) {
+        y = 0.97 * y_full;    // also NaN
+    }
+    y = ycrit_enum(q, y, y_full, a_full, w_max);
+    if y <= y_full { y } else { y_full }
+}
+
 /// A_Circ from EPA SWMM 5.2.4 `xsect.dat`, copied entry for entry.
 pub const A_CIRC: [f64; 51] = [
     0.0, 0.00471, 0.0134, 0.024446, 0.0374, 0.05208,
@@ -120,4 +298,30 @@ pub const R_CIRC: [f64; 51] = [
     1.194, 1.2024, 1.210, 1.2148, 1.217, 1.2172,
     1.215, 1.2104, 1.203, 1.192, 1.178, 1.1584,
     1.132, 1.094, 1.000,
+];
+
+/// W_Circ from EPA SWMM 5.2.4 `xsect.dat`, copied entry for entry.
+pub const W_CIRC: [f64; 51] = [
+    0.0, 0.2800, 0.3919, 0.4750, 0.5426, 0.6000,
+    0.6499, 0.6940, 0.7332, 0.7684, 0.8000, 0.8285,
+    0.8542, 0.8773, 0.8980, 0.9165, 0.9330, 0.9474,
+    0.9600, 0.9708, 0.9798, 0.9871, 0.9928, 0.9968,
+    0.9992, 1.000, 0.9992, 0.9968, 0.9928, 0.9871,
+    0.9798, 0.9708, 0.9600, 0.9474, 0.9330, 0.9165,
+    0.8980, 0.8773, 0.8542, 0.8285, 0.8000, 0.7684,
+    0.7332, 0.6940, 0.6499, 0.6000, 0.5426, 0.4750,
+    0.3919, 0.2800, 0.0,
+];
+
+/// S_Egg from EPA SWMM 5.2.4 `xsect.dat`, copied entry for entry.
+pub const S_EGG: [f64; 51] = [
+    0.0, 0.00295, 0.01331, 0.02629, 0.04, 0.05657,
+    0.075, 0.09432, 0.11473, 0.13657, 0.15894, 0.1803,
+    0.20036, 0.22, 0.23919, 0.25896, 0.28, 0.30504,
+    0.33082, 0.35551, 0.37692, 0.39809, 0.42, 0.44625,
+    0.47321, 0.5, 0.52255, 0.54481, 0.56785, 0.59466,
+    0.62485, 0.65518, 0.68181, 0.70415, 0.72585, 0.74819,
+    0.77482, 0.80515, 0.83534, 0.86193, 0.88465, 0.9069,
+    0.93, 0.95866, 0.98673, 1.01238, 1.03396, 1.05,
+    1.06517, 1.0538, 1.0,
 ];

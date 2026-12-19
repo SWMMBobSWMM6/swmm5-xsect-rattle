@@ -5,16 +5,16 @@
 -- The spec-check project proves it gives the same bits as EPA's compiled C at 284 inputs on each
 -- circular table (852 cases), and `lookup_guarded` the same bits as the CRASH-07 patched C at 299.
 
-from Prim.Native.Nat use ℕ, ◌+◌
-from RattleIeee.Arithmetic use add, div, mul, sub
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, suc, zero
+from RattleIeee.Arithmetic use add, div, mul, sqrt, sub
 from RattleIeee.Bits use of_bits
-from RattleIeee.Compare use le, lt
+from RattleIeee.Compare use eq, le, lt
 from RattleIeee.Convert use of_int, to_signed
 from RattleIeee.Float use Float, binary64, fin, inf, is_nan, nan, with_sign
 from RattleIntegers.Integer use negsuc, pos, ℤ
 from native.Bool use leb, ltb
 from native.List use get_or
-from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Path use ◌≡◌
 
@@ -27,82 +27,7 @@ one = fin false 1 (pos 0)
 abbrev pub two : Float
 two = fin false 1 (pos 1)
 
--- `delta = 1.0 / ((double)nItems - 1)`, where every circular table has nItems = 51.
-abbrev pub delta : Float
-delta = div binary64 one (sub binary64 (of_int binary64 (pos 51)) one)
-
-abbrev pub at : List Float → ℕ → Float
-at t i = get_or t i fzero
-
--- `i = (int)(x / delta)`: the quotient, truncated toward zero.
-abbrev pub index : Float → ℤ
-index x = to_signed 64 (div binary64 x delta)
-
--- The body of `lookup()` once `i` is known and `0 ≤ i < nItems - 1`.
-abbrev pub segment : List Float → Float → ℕ → Float
-segment t x i =
-  let x0 : Float = mul binary64 (of_int binary64 (pos i)) delta in
-  let x1 : Float = mul binary64 (add binary64 (of_int binary64 (pos i)) one) delta in
-  let y : Float =
-      add binary64 (at t i)
-        (div binary64 (mul binary64 (sub binary64 x x0) (sub binary64 (at t (i + 1)) (at t i))) delta) in
-  let y2 : Float =
-      add binary64 y
-        (mul binary64
-          (div binary64 (mul binary64 (sub binary64 x x0) (sub binary64 x x1)) (mul binary64 delta delta))
-          (add binary64 (sub binary64 (div binary64 (at t i) two) (at t (i + 1))) (div binary64 (at t (i + 2)) two))) in
-  let y' : Float = cond (ltb i 2) (cond (lt fzero y2) y2 y) y in
-  cond (lt y' fzero) fzero y'
-
--- A negative index is outside the domain: there EPA's C reads before the start of the table.
-abbrev pub from_index : List Float → Float → ℤ → Float
-from_index t x (pos i) = cond (leb 50 i) (at t 50) (segment t x i)
-from_index t x (negsuc k) = fzero
-
-abbrev pub lookup : List Float → Float → Float
-lookup t x = from_index t x (index x)
-
--- EPA's `lookup()` with the CRASH-07 guard (HydroCouple/swmm-code-review): x <= 0 or NaN takes
--- the first table entry, x > 1 the last, and only 0 < x <= 1 reaches the index conversion.
-abbrev pub lookup_guarded : List Float → Float → Float
-lookup_guarded t x = cond (not (lt fzero x)) (at t 0) (cond (lt one x) (at t 50) (lookup t x))
-
--- The domain of the Rattle port: a positive finite x (+0 included, -0 not) no larger than 2^25.
--- On it, x / delta < 2^31, so EPA's `(int)` cast is defined there too.
-abbrev pub limit : Float
-limit = fin false 1 (pos 25)
-
-abbrev pub in_domain : Float → Bool
-in_domain (nan _ _ _) = false
-in_domain (inf _) = false
-in_domain (fin s m e) = not s && le (fin s m e) limit
-
-abbrev pub InDomain : Float → Type 0
-InDomain x = in_domain x ≡ true
-
-abbrev pub NotNan : Float → Type 0
-NotNan x = is_nan x ≡ false
-
--- Every entry finite with magnitude at most 2. All three circular tables pass (R_Circ peaks at 1.2172).
-abbrev pub bounded : List Float → Bool
-bounded [] = true
-bounded (v ∷ rest) = cond (is_nan v) false (le (with_sign false v) two) && bounded rest
-
-abbrev pub ModerateTable : List Float → Type 0
-ModerateTable t = bounded t ≡ true
-
--- `xsect_getAofY` for CIRCULAR and FORCE_MAIN: zero for y ≤ 0, else aFull * lookup(y / yFull, A_Circ).
-abbrev pub area_of_depth : List Float → (y y_full a_full : Float) → Float
-area_of_depth t y y_full a_full = cond (le y fzero) fzero (mul binary64 a_full (lookup t (div binary64 y y_full)))
-
--- What `xsect_getAofY`'s port asks of its caller: y isn't a NaN, yFull > 0, y / yFull is in the
--- domain whenever y > 0, and aFull is finite and at most 2^500.
-abbrev pub AreaArgs : (y y_full a_full : Float) → Type 0
-AreaArgs y y_full a_full =
-    (is_nan y ≡ false)
-    × (lt fzero y_full ≡ true)
-    × (lt fzero y ≡ true → InDomain (div binary64 y y_full))
-    × (le (with_sign false a_full) (fin false 1 (pos 500)) ≡ true)
+-- The circular and egg tables from xsect.dat.
 
 -- A_Circ, as the binary64 values that EPA's compiled C holds.
 abbrev pub a_circ : List Float
@@ -268,3 +193,316 @@ r_circ =
   , of_bits binary64 0x3ff21cac083126e9
   , of_bits binary64 0x3ff1810624dd2f1b
   , of_bits binary64 0x3ff0000000000000 ]
+
+-- W_Circ, as the binary64 values that EPA's compiled C holds.
+abbrev pub w_circ : List Float
+w_circ =
+  [ of_bits binary64 0x0
+  , of_bits binary64 0x3fd1eb851eb851ec
+  , of_bits binary64 0x3fd914e3bcd35a86
+  , of_bits binary64 0x3fde666666666666
+  , of_bits binary64 0x3fe15cfaacd9e83e
+  , of_bits binary64 0x3fe3333333333333
+  , of_bits binary64 0x3fe4cbfb15b573eb
+  , of_bits binary64 0x3fe6353f7ced9168
+  , of_bits binary64 0x3fe7765fd8adab9f
+  , of_bits binary64 0x3fe896bb98c7e282
+  , of_bits binary64 0x3fe999999999999a
+  , of_bits binary64 0x3fea83126e978d50
+  , of_bits binary64 0x3feb559b3d07c84b
+  , of_bits binary64 0x3fec12d77318fc50
+  , of_bits binary64 0x3fecbc6a7ef9db23
+  , of_bits binary64 0x3fed53f7ced91687
+  , of_bits binary64 0x3feddb22d0e56042
+  , of_bits binary64 0x3fee5119ce075f70
+  , of_bits binary64 0x3feeb851eb851eb8
+  , of_bits binary64 0x3fef10cb295e9e1b
+  , of_bits binary64 0x3fef5a858793dd98
+  , of_bits binary64 0x3fef9652bd3c3611
+  , of_bits binary64 0x3fefc504816f0069
+  , of_bits binary64 0x3fefe5c91d14e3bd
+  , of_bits binary64 0x3feff972474538ef
+  , of_bits binary64 0x3ff0000000000000
+  , of_bits binary64 0x3feff972474538ef
+  , of_bits binary64 0x3fefe5c91d14e3bd
+  , of_bits binary64 0x3fefc504816f0069
+  , of_bits binary64 0x3fef9652bd3c3611
+  , of_bits binary64 0x3fef5a858793dd98
+  , of_bits binary64 0x3fef10cb295e9e1b
+  , of_bits binary64 0x3feeb851eb851eb8
+  , of_bits binary64 0x3fee5119ce075f70
+  , of_bits binary64 0x3feddb22d0e56042
+  , of_bits binary64 0x3fed53f7ced91687
+  , of_bits binary64 0x3fecbc6a7ef9db23
+  , of_bits binary64 0x3fec12d77318fc50
+  , of_bits binary64 0x3feb559b3d07c84b
+  , of_bits binary64 0x3fea83126e978d50
+  , of_bits binary64 0x3fe999999999999a
+  , of_bits binary64 0x3fe896bb98c7e282
+  , of_bits binary64 0x3fe7765fd8adab9f
+  , of_bits binary64 0x3fe6353f7ced9168
+  , of_bits binary64 0x3fe4cbfb15b573eb
+  , of_bits binary64 0x3fe3333333333333
+  , of_bits binary64 0x3fe15cfaacd9e83e
+  , of_bits binary64 0x3fde666666666666
+  , of_bits binary64 0x3fd914e3bcd35a86
+  , of_bits binary64 0x3fd1eb851eb851ec
+  , of_bits binary64 0x0 ]
+
+-- S_Egg, as the binary64 values that EPA's compiled C holds.
+abbrev pub s_egg : List Float
+s_egg =
+  [ of_bits binary64 0x0
+  , of_bits binary64 0x3f682a9930be0ded
+  , of_bits binary64 0x3f8b4245f5ad96a7
+  , of_bits binary64 0x3f9aebc408d8ec96
+  , of_bits binary64 0x3fa47ae147ae147b
+  , of_bits binary64 0x3facf6be37de939f
+  , of_bits binary64 0x3fb3333333333333
+  , of_bits binary64 0x3fb8255b035bd513
+  , of_bits binary64 0x3fbd5ef1fddebd90
+  , of_bits binary64 0x3fc17b2031ceaf25
+  , of_bits binary64 0x3fc458255b035bd5
+  , of_bits binary64 0x3fc7141205bc01a3
+  , of_bits binary64 0x3fc9a5657fb69985
+  , of_bits binary64 0x3fcc28f5c28f5c29
+  , of_bits binary64 0x3fce9dc725c3dee8
+  , of_bits binary64 0x3fd092ccf6be37df
+  , of_bits binary64 0x3fd1eb851eb851ec
+  , of_bits binary64 0x3fd385c67dfe32a0
+  , of_bits binary64 0x3fd52c27a63736ce
+  , of_bits binary64 0x3fd6c0ad03d9a954
+  , of_bits binary64 0x3fd81f75104d551d
+  , of_bits binary64 0x3fd97a4e7ab75643
+  , of_bits binary64 0x3fdae147ae147ae1
+  , of_bits binary64 0x3fdc8f5c28f5c28f
+  , of_bits binary64 0x3fde49129888f862
+  , of_bits binary64 0x3fe0000000000000
+  , of_bits binary64 0x3fe0b8bac710cb29
+  , of_bits binary64 0x3fe16f1561911490
+  , of_bits binary64 0x3fe22bd3c3611340
+  , of_bits binary64 0x3fe307746887a8d6
+  , of_bits binary64 0x3fe3fec56d5cfaad
+  , of_bits binary64 0x3fe4f73c0c1fc8f3
+  , of_bits binary64 0x3fe5d1633482be8c
+  , of_bits binary64 0x3fe6886594af4f0e
+  , of_bits binary64 0x3fe73a29c779a6b5
+  , of_bits binary64 0x3fe7f12c27a63737
+  , of_bits binary64 0x3fe8cb5350092ccf
+  , of_bits binary64 0x3fe9c3c9eecbfb16
+  , of_bits binary64 0x3feabb1af3a14cec
+  , of_bits binary64 0x3feb94ee392e1ef7
+  , of_bits binary64 0x3fec4f0d844d013b
+  , of_bits binary64 0x3fed05532617c1be
+  , of_bits binary64 0x3fedc28f5c28f5c3
+  , of_bits binary64 0x3feead57bc7f77af
+  , of_bits binary64 0x3fef934acaff6d33
+  , of_bits binary64 0x3ff032b55ef1fddf
+  , of_bits binary64 0x3ff08b19a415f45e
+  , of_bits binary64 0x3ff0cccccccccccd
+  , of_bits binary64 0x3ff10aefb2aae297
+  , of_bits binary64 0x3ff0dc5d63886595
+  , of_bits binary64 0x3ff0000000000000 ]
+
+-- `delta = 1.0 / ((double)nItems - 1)`, where every circular table has nItems = 51.
+abbrev pub delta : Float
+delta = div binary64 one (sub binary64 (of_int binary64 (pos 51)) one)
+
+abbrev pub at : List Float → ℕ → Float
+at t i = get_or t i fzero
+
+-- `i = (int)(x / delta)`: the quotient, truncated toward zero.
+abbrev pub index : Float → ℤ
+index x = to_signed 64 (div binary64 x delta)
+
+-- The body of `lookup()` once `i` is known and `0 ≤ i < nItems - 1`.
+abbrev pub segment : List Float → Float → ℕ → Float
+segment t x i =
+  let x0 : Float = mul binary64 (of_int binary64 (pos i)) delta in
+  let x1 : Float = mul binary64 (add binary64 (of_int binary64 (pos i)) one) delta in
+  let y : Float =
+      add binary64 (at t i)
+        (div binary64 (mul binary64 (sub binary64 x x0) (sub binary64 (at t (i + 1)) (at t i))) delta) in
+  let y2 : Float =
+      add binary64 y
+        (mul binary64
+          (div binary64 (mul binary64 (sub binary64 x x0) (sub binary64 x x1)) (mul binary64 delta delta))
+          (add binary64 (sub binary64 (div binary64 (at t i) two) (at t (i + 1))) (div binary64 (at t (i + 2)) two))) in
+  let y' : Float = cond (ltb i 2) (cond (lt fzero y2) y2 y) y in
+  cond (lt y' fzero) fzero y'
+
+-- A negative index is outside the domain: there EPA's C reads before the start of the table.
+abbrev pub from_index : List Float → Float → ℤ → Float
+from_index t x (pos i) = cond (leb 50 i) (at t 50) (segment t x i)
+from_index t x (negsuc k) = fzero
+
+abbrev pub lookup : List Float → Float → Float
+lookup t x = from_index t x (index x)
+
+-- EPA's `lookup()` with the CRASH-07 guard (HydroCouple/swmm-code-review): x <= 0 or NaN takes
+-- the first table entry, x > 1 the last, and only 0 < x <= 1 reaches the index conversion.
+abbrev pub lookup_guarded : List Float → Float → Float
+lookup_guarded t x = cond (not (lt fzero x)) (at t 0) (cond (lt one x) (at t 50) (lookup t x))
+
+-- `tabular_getdSdA()` (xsect.c line 1424): slope of the section factor w.r.t. area, from a
+-- 51-entry table such as S_Egg. `i = (int)(alpha / delta)` is the same unguarded conversion.
+abbrev pub dsda_at : List Float → (a_full s_full : Float) → ℕ → Float
+dsda_at t a_full s_full i =
+  let j : ℕ = cond (leb 50 i) 49 i in
+  div binary64 (mul binary64 (div binary64 (sub binary64 (at t (j + 1)) (at t j)) delta) s_full) a_full
+
+abbrev pub dsda_from : List Float → (a_full s_full : Float) → ℤ → Float
+dsda_from t a_full s_full (pos i) = dsda_at t a_full s_full i
+dsda_from t a_full s_full (negsuc k) = fzero
+
+abbrev pub tabular_dsda : List Float → (a_full s_full a : Float) → Float
+tabular_dsda t a_full s_full a = dsda_from t a_full s_full (index (div binary64 a a_full))
+
+-- With the CRASH-07 guard: alpha <= 0 or NaN takes segment 0, alpha > 1 the last segment.
+abbrev pub tabular_dsda_guarded : List Float → (a_full s_full a : Float) → Float
+tabular_dsda_guarded t a_full s_full a =
+  let alpha : Float = div binary64 a a_full in
+  cond (not (lt fzero alpha)) (dsda_at t a_full s_full 0)
+    (cond (lt one alpha) (dsda_at t a_full s_full 49) (tabular_dsda t a_full s_full a))
+
+-- Critical depth of a circular conduit: `xsect_getYcrit()` (line 1257, default branch with area
+-- ratio 1), `getYcritEnum()` (line 1634) and `getQcritical()` (line 1612). The first estimate
+-- y_est = 1.01 * pow(q2g / yFull, 1/4) is an input: C's pow() is not correctly rounded.
+abbrev pub gravity : Float
+gravity = of_bits binary64 0x404019999999999a
+
+abbrev pub point97 : Float
+point97 = of_bits binary64 0x3fef0a3d70a3d70a
+
+abbrev pub negzero : Float
+negzero = fin true 0 (pos 0)
+
+-- `xsect_getAofY` and `xsect_getWofY`, CIRCULAR.
+abbrev pub circ_area : (y_full a_full y : Float) → Float
+circ_area y_full a_full y = cond (le y fzero) fzero (mul binary64 a_full (lookup a_circ (div binary64 y y_full)))
+
+abbrev pub circ_width : (y_full w_max y : Float) → Float
+circ_width y_full w_max y = mul binary64 w_max (lookup w_circ (div binary64 y y_full))
+
+-- `getQcritical()` with target 0: a * sqrt(g a / w), or -0.0 where the width is not positive.
+abbrev pub qcrit : (y_full a_full w_max yc : Float) → Float
+qcrit y_full a_full w_max yc =
+  let a : Float = circ_area y_full a_full yc in
+  let w : Float = circ_width y_full w_max yc in
+  cond (lt fzero w) (sub binary64 (mul binary64 a (sqrt binary64 (div binary64 (mul binary64 gravity a) w))) fzero) negzero
+
+-- `for ( i = i1+1; i <= 25; i++ )`: the fuel counts the passes left, so i = 25 - k.
+abbrev pub ycrit_up : (y_full a_full w_max q dy : Float) → ℕ → Float → Float
+ycrit_up y_full a_full w_max q dy zero q0 = y_full
+ycrit_up y_full a_full w_max q dy (suc k) q0 =
+  let fi : Float = of_int binary64 (pos (25 - k)) in
+  let qc : Float = qcrit y_full a_full w_max (mul binary64 fi dy) in
+  cond (le q qc)
+    (mul binary64 (add binary64 (div binary64 (sub binary64 q q0) (sub binary64 qc q0)) (sub binary64 fi one)) dy)
+    (ycrit_up y_full a_full w_max q dy k qc)
+
+-- `for ( i = i1-1; i >= 0; i-- )`: the fuel is i + 1, so i = k.
+abbrev pub ycrit_down : (y_full a_full w_max q dy : Float) → ℕ → Float → Float
+ycrit_down y_full a_full w_max q dy zero q0 = fzero
+ycrit_down y_full a_full w_max q dy (suc k) q0 =
+  let fi : Float = of_int binary64 (pos k) in
+  let qc : Float = qcrit y_full a_full w_max (mul binary64 fi dy) in
+  cond (lt qc q)
+    (mul binary64 (add binary64 (div binary64 (sub binary64 q qc) (sub binary64 q0 qc)) fi) dy)
+    (ycrit_down y_full a_full w_max q dy k qc)
+
+-- A negative i1 is outside the domain: there EPA's C reads before W_Circ and overflows `i1 - 1`.
+abbrev pub enum_from : (y_full a_full w_max q dy : Float) → ℤ → Float
+enum_from y_full a_full w_max q dy (pos i1) =
+  let q0 : Float = qcrit y_full a_full w_max (mul binary64 (of_int binary64 (pos i1)) dy) in
+  cond (lt q0 q) (ycrit_up y_full a_full w_max q dy (25 - i1) q0) (ycrit_down y_full a_full w_max q dy i1 q0)
+enum_from y_full a_full w_max q dy (negsuc k) = fzero
+
+abbrev pub ycrit_enum : (y_full a_full w_max q y0 : Float) → Float
+ycrit_enum y_full a_full w_max q y0 =
+  let dy : Float = div binary64 y_full (of_int binary64 (pos 25)) in
+  enum_from y_full a_full w_max q dy (to_signed 64 (div binary64 y0 dy))
+
+-- EPA's cap, `if (y >= xsect->yFull) y = 0.97 * xsect->yFull;`, which a NaN passes.
+abbrev pub cap_epa : Float → Float → Float
+cap_epa y_full y = cond (le y_full y) (mul binary64 point97 y_full) y
+
+-- CRASH-07's cap, `if ( !(y < xsect->yFull) ) y = 0.97 * xsect->yFull;`, which a NaN does not.
+abbrev pub cap_guarded : Float → Float → Float
+cap_guarded y_full y = cond (lt y y_full) y (mul binary64 point97 y_full)
+
+abbrev pub circ_ycrit : (Float → Float → Float) → (y_full a_full w_max q y_est : Float) → Float
+circ_ycrit cap y_full a_full w_max q y_est =
+  cond (eq (div binary64 (mul binary64 q q) gravity) fzero) fzero
+    (let y : Float = ycrit_enum y_full a_full w_max q (cap y_full y_est) in cond (le y y_full) y y_full)
+
+-- The domain of the Rattle port: a positive finite x (+0 included, -0 not) no larger than 2^25.
+-- On it, x / delta < 2^31, so EPA's `(int)` cast is defined there too.
+abbrev pub limit : Float
+limit = fin false 1 (pos 25)
+
+abbrev pub in_domain : Float → Bool
+in_domain (nan _ _ _) = false
+in_domain (inf _) = false
+in_domain (fin s m e) = not s && le (fin s m e) limit
+
+abbrev pub InDomain : Float → Type 0
+InDomain x = in_domain x ≡ true
+
+abbrev pub NotNan : Float → Type 0
+NotNan x = is_nan x ≡ false
+
+-- Every entry finite with magnitude at most 2. All three circular tables pass (R_Circ peaks at 1.2172).
+abbrev pub bounded : List Float → Bool
+bounded [] = true
+bounded (v ∷ rest) = cond (is_nan v) false (le (with_sign false v) two) && bounded rest
+
+abbrev pub ModerateTable : List Float → Type 0
+ModerateTable t = bounded t ≡ true
+
+-- `xsect_getAofY` for CIRCULAR and FORCE_MAIN: zero for y ≤ 0, else aFull * lookup(y / yFull, A_Circ).
+abbrev pub area_of_depth : List Float → (y y_full a_full : Float) → Float
+area_of_depth t y y_full a_full = cond (le y fzero) fzero (mul binary64 a_full (lookup t (div binary64 y y_full)))
+
+-- What `xsect_getAofY`'s port asks of its caller: y isn't a NaN, yFull > 0, y / yFull is in the
+-- domain whenever y > 0, and aFull is finite and at most 2^500.
+abbrev pub AreaArgs : (y y_full a_full : Float) → Type 0
+AreaArgs y y_full a_full =
+    (is_nan y ≡ false)
+    × (lt fzero y_full ≡ true)
+    × (lt fzero y ≡ true → InDomain (div binary64 y y_full))
+    × (le (with_sign false a_full) (fin false 1 (pos 500)) ≡ true)
+
+-- What `tabular_dsda`'s port asks of its caller: aFull > 0 and finite, sFull finite with magnitude
+-- at most 2^500, and a / aFull in the domain. The guarded port drops the last clause.
+abbrev pub DsdaShape : (a_full s_full : Float) → Type 0
+DsdaShape a_full s_full =
+    (lt fzero a_full ≡ true) × (le a_full limit ≡ true)
+    × (le (with_sign false s_full) (fin false 1 (pos 500)) ≡ true)
+
+abbrev pub DsdaArgs : (a_full s_full a : Float) → Type 0
+DsdaArgs a_full s_full a = DsdaShape a_full s_full × InDomain (div binary64 a a_full)
+
+-- What the critical-depth port asks: a circular shape (0 < yFull <= 2^25, aFull and wMax
+-- positive and at most 2^60), and a first estimate the cast can take once capped. With EPA's cap
+-- the estimate must be in the domain itself; with CRASH-07's cap a NaN estimate is fine too.
+abbrev pub CircShape : (y_full a_full w_max : Float) → Type 0
+CircShape y_full a_full w_max =
+    InDomain y_full × (lt fzero y_full ≡ true)
+    × (lt fzero a_full ≡ true) × (le a_full (fin false 1 (pos 60)) ≡ true)
+    × (lt fzero w_max ≡ true) × (le w_max (fin false 1 (pos 60)) ≡ true)
+
+abbrev pub YcritArgs : (y_full a_full w_max q y_est : Float) → Type 0
+YcritArgs y_full a_full w_max q y_est = CircShape y_full a_full w_max × (is_nan q ≡ false) × InDomain y_est
+
+abbrev pub YcritArgsGuarded : (y_full a_full w_max q y_est : Float) → Type 0
+YcritArgsGuarded y_full a_full w_max q y_est =
+    CircShape y_full a_full w_max × ((is_nan y_est || in_domain y_est) ≡ true)
+
+-- y / yFull, as the engine computes yNorm.
+abbrev pub ratio : Float → Float → Float
+ratio y y_full = div binary64 y y_full
+
+abbrev pub WidthArgs : (y_full w_max : Float) → Type 0
+WidthArgs y_full w_max =
+    InDomain y_full × (lt fzero y_full ≡ true) × (lt fzero w_max ≡ true) × (le w_max (fin false 1 (pos 60)) ≡ true)
