@@ -47,6 +47,26 @@ pub fn lookup(x: f64, table: &[f64; 51]) -> f64
     y
 }
 
+/// `lookup()` with the CRASH-07 guard from HydroCouple/swmm-code-review (Caleb Buahin's review,
+/// linked from USEPA issue #235): `if ( !(x > 0.0) ) return table[0]; if ( x > 1.0 ) return
+/// table[nItems-1];`. With those two lines the function takes any f64 at all, NaN included, so
+/// its contract has no domain clause. The guard is what proves `lookup`'s `domain`: past it,
+/// 0 < x <= 1, which is positive, finite and below 2^25.
+#[total]
+pub fn lookup_guarded(x: f64, table: &[f64; 51]) -> f64
+    requires table_ok { specs.ModerateTable table.now }
+    ensures value { result ≡ specs.lookup_guarded table.now x }
+    ensures not_nan { specs.NotNan result }
+{
+    if !(x > 0.0) {
+        return table[0];
+    }
+    if x > 1.0 {
+        return table[51 - 1];
+    }
+    lookup(x, table)
+}
+
 /// `xsect_getAofY` for CIRCULAR and FORCE_MAIN conduits: flow area (ft² or m²) at depth `y`.
 ///
 /// C computes `yNorm = y / yFull` before testing `y <= 0`; here the division comes after the test,

@@ -7,6 +7,8 @@
 --   * each float operation is not a NaN, from `domain` and `table_ok` (every operand is finite
 --     and bounded, and the only divisors are delta and delta * delta, which are nonzero);
 --   * `value`: the code computes `specs.lookup`, one MIR step per spec `let`.
+-- `lookup_guarded` should need only one lemma: after both guards, `lt fzero x` and `not (lt one x)`
+-- give `in_domain x`, so the call to `lookup` meets its `domain` clause.
 -- The NaN goals follow the pattern of rattle/tests/programs/quadratic/roots/proofs/NoNan.antt.
 
 from RattleGenerated.Prelude use ThisTarget

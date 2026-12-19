@@ -2,7 +2,8 @@
 --
 -- `lookup` below is EPA SWMM 5.2.4's `lookup()` (src/solver/xsect.c, line 1474), operation by
 -- operation and in C's order, each step rounded to IEEE 754 binary64 as the compiled C does.
--- The spec-check project proves it gives the same bits as EPA's compiled C at 852 inputs per table.
+-- The spec-check project proves it gives the same bits as EPA's compiled C at 284 inputs on each
+-- circular table (852 cases), and `lookup_guarded` the same bits as the CRASH-07 patched C at 299.
 
 from Prim.Native.Nat use ℕ, ◌+◌
 from RattleIeee.Arithmetic use add, div, mul, sub
@@ -60,6 +61,11 @@ from_index t x (negsuc k) = fzero
 
 abbrev pub lookup : List Float → Float → Float
 lookup t x = from_index t x (index x)
+
+-- EPA's `lookup()` with the CRASH-07 guard (HydroCouple/swmm-code-review): x <= 0 or NaN takes
+-- the first table entry, x > 1 the last, and only 0 < x <= 1 reaches the index conversion.
+abbrev pub lookup_guarded : List Float → Float → Float
+lookup_guarded t x = cond (not (lt fzero x)) (at t 0) (cond (lt one x) (at t 50) (lookup t x))
 
 -- The domain of the Rattle port: a positive finite x (+0 included, -0 not) no larger than 2^25.
 -- On it, x / delta < 2^31, so EPA's `(int)` cast is defined there too.
