@@ -80,6 +80,6 @@ check.sh      rebuilds the cases and runs both AnTT checks
 
 ## Credits and AI use
 
-EPA SWMM 5.2.4 source is public domain (US EPA). Rattle and AnTT are © 2026 Anthropic PBC, Apache-2.0; this project builds against them and copies none of their code.
+This project is under the MIT License (see `LICENSE`). EPA SWMM 5.2.4 source, copied in `c/lookup_epa.c` and `c/tables.h`, is public domain (US EPA). Rattle and AnTT are © 2026 Anthropic PBC, Apache-2.0; this project builds against them and copies none of their code.
 
 AI use: Claude (Anthropic, Opus 5.5) did most of this work at Robert Dickinson's direction. It read the Rattle and AnTT documentation, wrote the Rattle port, the AnTT spec and theorems, and the C harness, built AnTT, ran the checks and mutation tests, and wrote this README. Robert Dickinson chose the target (step 1, the circular cross-section kernel) and the direction. Every "checked" claim above comes from a run of the tools, not from the AI's judgement. Bob is responsible for what is published.
