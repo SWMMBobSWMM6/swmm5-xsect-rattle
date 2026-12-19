@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# SWMM 5.2.4 circular cross-section geometry. Building this crate checks every proof.
+rattle_library(
+    name = "swmm_xsect",
+    deps = ["@rattle//library/std"],
+)

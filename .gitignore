@@ -1,0 +1,4 @@
+c/gen_cases
+c/crash_demo
+c/*.o
+c/cases.new

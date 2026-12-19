@@ -1,0 +1,264 @@
+-- SWMM 5.2.4 circular cross-section geometry: the spec for the Rattle port.
+--
+-- `lookup` below is EPA SWMM 5.2.4's `lookup()` (src/solver/xsect.c, line 1474), operation by
+-- operation and in C's order, each step rounded to IEEE 754 binary64 as the compiled C does.
+-- The spec-check project proves it gives the same bits as EPA's compiled C at 852 inputs per table.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Bits use of_bits
+from RattleIeee.Compare use le, lt
+from RattleIeee.Convert use of_int, to_signed
+from RattleIeee.Float use Float, binary64, fin, inf, is_nan, nan, with_sign
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.Bool use leb, ltb
+from native.List use get_or
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub fzero : Float
+fzero = fin false 0 (pos 0)
+
+abbrev pub one : Float
+one = fin false 1 (pos 0)
+
+abbrev pub two : Float
+two = fin false 1 (pos 1)
+
+-- `delta = 1.0 / ((double)nItems - 1)`, where every circular table has nItems = 51.
+abbrev pub delta : Float
+delta = div binary64 one (sub binary64 (of_int binary64 (pos 51)) one)
+
+abbrev pub at : List Float → ℕ → Float
+at t i = get_or t i fzero
+
+-- `i = (int)(x / delta)`: the quotient, truncated toward zero.
+abbrev pub index : Float → ℤ
+index x = to_signed 64 (div binary64 x delta)
+
+-- The body of `lookup()` once `i` is known and `0 ≤ i < nItems - 1`.
+abbrev pub segment : List Float → Float → ℕ → Float
+segment t x i =
+  let x0 : Float = mul binary64 (of_int binary64 (pos i)) delta in
+  let x1 : Float = mul binary64 (add binary64 (of_int binary64 (pos i)) one) delta in
+  let y : Float =
+      add binary64 (at t i)
+        (div binary64 (mul binary64 (sub binary64 x x0) (sub binary64 (at t (i + 1)) (at t i))) delta) in
+  let y2 : Float =
+      add binary64 y
+        (mul binary64
+          (div binary64 (mul binary64 (sub binary64 x x0) (sub binary64 x x1)) (mul binary64 delta delta))
+          (add binary64 (sub binary64 (div binary64 (at t i) two) (at t (i + 1))) (div binary64 (at t (i + 2)) two))) in
+  let y' : Float = cond (ltb i 2) (cond (lt fzero y2) y2 y) y in
+  cond (lt y' fzero) fzero y'
+
+-- A negative index is outside the domain: there EPA's C reads before the start of the table.
+abbrev pub from_index : List Float → Float → ℤ → Float
+from_index t x (pos i) = cond (leb 50 i) (at t 50) (segment t x i)
+from_index t x (negsuc k) = fzero
+
+abbrev pub lookup : List Float → Float → Float
+lookup t x = from_index t x (index x)
+
+-- The domain of the Rattle port: a positive finite x (+0 included, -0 not) no larger than 2^25.
+-- On it, x / delta < 2^31, so EPA's `(int)` cast is defined there too.
+abbrev pub limit : Float
+limit = fin false 1 (pos 25)
+
+abbrev pub in_domain : Float → Bool
+in_domain (nan _ _ _) = false
+in_domain (inf _) = false
+in_domain (fin s m e) = not s && le (fin s m e) limit
+
+abbrev pub InDomain : Float → Type 0
+InDomain x = in_domain x ≡ true
+
+abbrev pub NotNan : Float → Type 0
+NotNan x = is_nan x ≡ false
+
+-- Every entry finite with magnitude at most 2. All three circular tables pass (R_Circ peaks at 1.2172).
+abbrev pub bounded : List Float → Bool
+bounded [] = true
+bounded (v ∷ rest) = cond (is_nan v) false (le (with_sign false v) two) && bounded rest
+
+abbrev pub ModerateTable : List Float → Type 0
+ModerateTable t = bounded t ≡ true
+
+-- `xsect_getAofY` for CIRCULAR and FORCE_MAIN: zero for y ≤ 0, else aFull * lookup(y / yFull, A_Circ).
+abbrev pub area_of_depth : List Float → (y y_full a_full : Float) → Float
+area_of_depth t y y_full a_full = cond (le y fzero) fzero (mul binary64 a_full (lookup t (div binary64 y y_full)))
+
+-- What `xsect_getAofY`'s port asks of its caller: y isn't a NaN, yFull > 0, y / yFull is in the
+-- domain whenever y > 0, and aFull is finite and at most 2^500.
+abbrev pub AreaArgs : (y y_full a_full : Float) → Type 0
+AreaArgs y y_full a_full =
+    (is_nan y ≡ false)
+    × (lt fzero y_full ≡ true)
+    × (lt fzero y ≡ true → InDomain (div binary64 y y_full))
+    × (le (with_sign false a_full) (fin false 1 (pos 500)) ≡ true)
+
+-- A_Circ, as the binary64 values that EPA's compiled C holds.
+abbrev pub a_circ : List Float
+a_circ =
+  [ of_bits binary64 0x0
+  , of_bits binary64 0x3f734acaff6d3309
+  , of_bits binary64 0x3f8b71758e219653
+  , of_bits binary64 0x3f99085f4a1272c9
+  , of_bits binary64 0x3fa32617c1bda512
+  , of_bits binary64 0x3faaaa3ad18d25ee
+  , of_bits binary64 0x3fb16872b020c49c
+  , of_bits binary64 0x3fb5c5d63886594b
+  , of_bits binary64 0x3fba71de69ad42c4
+  , of_bits binary64 0x3fbf52fc2656abde
+  , of_bits binary64 0x3fc236e2eb1c432d
+  , of_bits binary64 0x3fc4e075f6fd21ff
+  , of_bits binary64 0x3fc79db22d0e5604
+  , of_bits binary64 0x3fca7381d7dbf488
+  , of_bits binary64 0x3fcd566cf41f212d
+  , of_bits binary64 0x3fd026aa8eb46349
+  , of_bits binary64 0x3fd1a858793dd97f
+  , of_bits binary64 0x3fd330be0ded288d
+  , of_bits binary64 0x3fd4bfb15b573eab
+  , of_bits binary64 0x3fd651c193b3a68b
+  , of_bits binary64 0x3fd7e90ff9724745
+  , of_bits binary64 0x3fd9859c8c9320da
+  , of_bits binary64 0x3fdb1de69ad42c3d
+  , of_bits binary64 0x3fdcbd9018e75793
+  , of_bits binary64 0x3fde5e353f7ced91
+  , of_bits binary64 0x3fe0000000000000
+  , of_bits binary64 0x3fe0d0e560418937
+  , of_bits binary64 0x3fe1a137f38c5437
+  , of_bits binary64 0x3fe2710cb295e9e2
+  , of_bits binary64 0x3fe33e425aee6320
+  , of_bits binary64 0x3fe40b780346dc5d
+  , of_bits binary64 0x3fe4d71f36262cba
+  , of_bits binary64 0x3fe5a027525460aa
+  , of_bits binary64 0x3fe667a0f9096bba
+  , of_bits binary64 0x3fe72bd3c3611340
+  , of_bits binary64 0x3fe7ecaab8a5ce5b
+  , of_bits binary64 0x3fe8aa64c2f837b5
+  , of_bits binary64 0x3fe9631f8a0902de
+  , of_bits binary64 0x3fea17c1bda5119d
+  , of_bits binary64 0x3feac7e28240b780
+  , of_bits binary64 0x3feb71758e219653
+  , of_bits binary64 0x3fec15a07b352a84
+  , of_bits binary64 0x3fecb1c432ca57a8
+  , of_bits binary64 0x3fed474538ef34d7
+  , of_bits binary64 0x3fedd2f1a9fbe76d
+  , of_bits binary64 0x3fee555c52e72da1
+  , of_bits binary64 0x3feecd9e83e425af
+  , of_bits binary64 0x3fef37b4a2339c0f
+  , of_bits binary64 0x3fef923a29c779a7
+  , of_bits binary64 0x3fefd859c8c9320e
+  , of_bits binary64 0x3ff0000000000000 ]
+
+-- Y_Circ, as the binary64 values that EPA's compiled C holds.
+abbrev pub y_circ : List Float
+y_circ =
+  [ of_bits binary64 0x0
+  , of_bits binary64 0x3faaceee0f3cb3e5
+  , of_bits binary64 0x3fb56cb5350092cd
+  , of_bits binary64 0x3fbc395810624dd3
+  , of_bits binary64 0x3fc12e72da122fad
+  , of_bits binary64 0x3fc405e5f30e7ff6
+  , of_bits binary64 0x3fc6b9f559b3d07d
+  , of_bits binary64 0x3fc94ee392e1ef74
+  , of_bits binary64 0x3fcbc7f77af64064
+  , of_bits binary64 0x3fce2f05a708ede5
+  , of_bits binary64 0x3fd0438088509bfa
+  , of_bits binary64 0x3fd16777079e59f3
+  , of_bits binary64 0x3fd286d71f36262d
+  , of_bits binary64 0x3fd39e30014f8b59
+  , of_bits binary64 0x3fd4b40f66a55087
+  , of_bits binary64 0x3fd5c558644523f6
+  , of_bits binary64 0x3fd6d38476f2a5a4
+  , of_bits binary64 0x3fd7dee78183f91e
+  , of_bits binary64 0x3fd8e7d566cf41f2
+  , of_bits binary64 0x3fd9eef5ec80c73b
+  , of_bits binary64 0x3fdaf47304039abf
+  , of_bits binary64 0x3fdbf8769ec2ce46
+  , of_bits binary64 0x3fdcfb549f94855e
+  , of_bits binary64 0x3fddfd36f7e3d1cc
+  , of_bits binary64 0x3fdefec56d5cfaad
+  , of_bits binary64 0x3fe0000000000000
+  , of_bits binary64 0x3fe080c73abc9470
+  , of_bits binary64 0x3fe101b866e43aa8
+  , of_bits binary64 0x3fe182e87d2c7b89
+  , of_bits binary64 0x3fe204816f0068dc
+  , of_bits binary64 0x3fe286833c60029f
+  , of_bits binary64 0x3fe3092ccf6be37e
+  , of_bits binary64 0x3fe38cbd1244a622
+  , of_bits binary64 0x3fe4113404ea4a8c
+  , of_bits binary64 0x3fe496e58a32f449
+  , of_bits binary64 0x3fe51dfb9389b520
+  , of_bits binary64 0x3fe5a6a012599ed8
+  , of_bits binary64 0x3fe63126e978d4fe
+  , of_bits binary64 0x3fe6bde3fbbd7b20
+  , of_bits binary64 0x3fe74d1633482be9
+  , of_bits binary64 0x3fe7df6555c52e73
+  , of_bits binary64 0x3fe874a771c970f8
+  , of_bits binary64 0x3fe90e1719f7f8cb
+  , of_bits binary64 0x3fe9acd9e83e425b
+  , of_bits binary64 0x3fea5119ce075f70
+  , of_bits binary64 0x3feafe32a0663c75
+  , of_bits binary64 0x3febb33daf8df7a5
+  , of_bits binary64 0x3fec786c226809d5
+  , of_bits binary64 0x3fed4317acc4ef89
+  , of_bits binary64 0x3fee51d68c692f6f
+  , of_bits binary64 0x3ff0000000000000 ]
+
+-- R_Circ, as the binary64 values that EPA's compiled C holds.
+abbrev pub r_circ : List Float
+r_circ =
+  [ of_bits binary64 0x3f847ae147ae147b
+  , of_bits binary64 0x3fab089a02752546
+  , of_bits binary64 0x3fbad42c3c9eecc0
+  , of_bits binary64 0x3fc3eab367a0f909
+  , of_bits binary64 0x3fca43fe5c91d14e
+  , of_bits binary64 0x3fd04189374bc6a8
+  , of_bits binary64 0x3fd34d6a161e4f76
+  , of_bits binary64 0x3fd64c2f837b4a23
+  , of_bits binary64 0x3fd93dd97f62b6ae
+  , of_bits binary64 0x3fdc154c985f06f7
+  , of_bits binary64 0x3fdedfa43fe5c91d
+  , of_bits binary64 0x3fe0cb295e9e1b09
+  , of_bits binary64 0x3fe21ff2e48e8a72
+  , of_bits binary64 0x3fe367a0f9096bba
+  , of_bits binary64 0x3fe4a8c154c985f0
+  , of_bits binary64 0x3fe5e00d1b71758e
+  , of_bits binary64 0x3fe70d844d013a93
+  , of_bits binary64 0x3fe8346dc5d63886
+  , of_bits binary64 0x3fe95182a9930be1
+  , of_bits binary64 0x3fea617c1bda511a
+  , of_bits binary64 0x3feb6ae7d566cf42
+  , of_bits binary64 0x3fec6a7ef9db22d1
+  , of_bits binary64 0x3fed5cfaacd9e83e
+  , of_bits binary64 0x3fee48e8a71de69b
+  , of_bits binary64 0x3fef27bb2fec56d6
+  , of_bits binary64 0x3ff0000000000000
+  , of_bits binary64 0x3ff0624dd2f1a9fc
+  , of_bits binary64 0x3ff0c49ba5e353f8
+  , of_bits binary64 0x3ff11eb851eb851f
+  , of_bits binary64 0x3ff1758e219652bd
+  , of_bits binary64 0x3ff1c28f5c28f5c3
+  , of_bits binary64 0x3ff20902de00d1b7
+  , of_bits binary64 0x3ff24dd2f1a9fbe7
+  , of_bits binary64 0x3ff28db8bac710cb
+  , of_bits binary64 0x3ff2c8b439581062
+  , of_bits binary64 0x3ff2f4f0d844d014
+  , of_bits binary64 0x3ff31a9fbe76c8b4
+  , of_bits binary64 0x3ff33d07c84b5dcc
+  , of_bits binary64 0x3ff35c28f5c28f5c
+  , of_bits binary64 0x3ff36fd21ff2e48f
+  , of_bits binary64 0x3ff378d4fdf3b646
+  , of_bits binary64 0x3ff379a6b50b0f28
+  , of_bits binary64 0x3ff370a3d70a3d71
+  , of_bits binary64 0x3ff35dcc63f14120
+  , of_bits binary64 0x3ff33f7ced916873
+  , of_bits binary64 0x3ff3126e978d4fdf
+  , of_bits binary64 0x3ff2d916872b020c
+  , of_bits binary64 0x3ff288ce703afb7f
+  , of_bits binary64 0x3ff21cac083126e9
+  , of_bits binary64 0x3ff1810624dd2f1b
+  , of_bits binary64 0x3ff0000000000000 ]

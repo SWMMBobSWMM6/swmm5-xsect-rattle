@@ -1,0 +1,15 @@
+-- Proofs for swmm_xsect. NOT YET CHECKED BY THE RATTLE COMPILER: see ../../README.md.
+--
+-- The default tactic below closes the integer goals (each table index is in bounds, since
+-- `i < 50` on the path that reads `table[i + 1]`, and `i < 2` on the path that reads
+-- `table[i + 2]`). The goals it is expected to leave open are the float ones:
+--   * the `as usize` cast: `trunc (x / delta)` is whole, not -0, and fits, from `domain`;
+--   * each float operation is not a NaN, from `domain` and `table_ok` (every operand is finite
+--     and bounded, and the only divisors are delta and delta * delta, which are nonzero);
+--   * `value`: the code computes `specs.lookup`, one MIR step per spec `let`.
+-- The NaN goals follow the pattern of rattle/tests/programs/quadratic/roots/proofs/NoNan.antt.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

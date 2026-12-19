@@ -1,0 +1,103 @@
+// SWMM 5.2.4 circular cross-section geometry, ported to Rattle.
+// Source: EPA SWMM 5.2.4, src/solver/xsect.c (`lookup`, line 1474; `xsect_getAofY`, line 857)
+// and src/solver/xsect.dat (A_Circ, Y_Circ, R_Circ). Public domain (US EPA).
+// Port and contracts: Robert Dickinson, with Claude (Anthropic). See ../README.md for the AI-use note.
+
+#![targets("x86_64-linux")]
+
+/// EPA's `lookup()`, statement for statement and in C's order of operations.
+///
+/// The one change from C: `i = (int)(x / delta)` becomes `(x / delta).trunc() as usize`. In C an
+/// out-of-range or NaN quotient is undefined behaviour, and on x86 it gives `INT_MIN`, which then
+/// indexes far before the table. In Rattle the cast is a proof obligation: the quotient is whole
+/// after `trunc`, is not -0 and fits a `usize`. The `domain` clause is what makes that provable,
+/// so every caller now has to show its `x` is a positive finite number no larger than 2^25.
+#[total]
+pub fn lookup(x: f64, table: &[f64; 51]) -> f64
+    requires domain { specs.InDomain x }
+    requires table_ok { specs.ModerateTable table.now }
+    ensures value { result ≡ specs.lookup table.now x }
+    ensures not_nan { specs.NotNan result }
+{
+    // --- find which segment of table contains x
+    let delta = 1.0 / (51.0 - 1.0);
+    let i = (x / delta).trunc() as usize;
+    if i >= 51 - 1 {
+        return table[51 - 1];
+    }
+
+    // --- compute x at start and end of segment
+    let x0 = (i as f64) * delta;
+    let x1 = ((i as f64) + 1.0) * delta;
+
+    // --- linearly interpolate a y-value
+    let mut y = table[i] + (x - x0) * (table[i + 1] - table[i]) / delta;
+
+    // --- use quadratic interpolation for low x value
+    if i < 2 {
+        let y2 = y + (x - x0) * (x - x1) / (delta * delta)
+            * (table[i] / 2.0 - table[i + 1] + table[i + 2] / 2.0);
+        if y2 > 0.0 {
+            y = y2;
+        }
+    }
+    if y < 0.0 {
+        y = 0.0;
+    }
+    y
+}
+
+/// `xsect_getAofY` for CIRCULAR and FORCE_MAIN conduits: flow area (ft² or m²) at depth `y`.
+///
+/// C computes `yNorm = y / yFull` before testing `y <= 0`; here the division comes after the test,
+/// which gives the same result and keeps a NaN out of the unused quotient.
+#[total]
+pub fn circ_area_of_depth(y: f64, y_full: f64, a_full: f64) -> f64
+    requires { specs.AreaArgs y y_full a_full }
+    ensures value { result ≡ specs.area_of_depth types.A_CIRC y y_full a_full }
+    ensures not_nan { specs.NotNan result }
+{
+    if y <= 0.0 {
+        return 0.0;
+    }
+    a_full * lookup(y / y_full, &A_CIRC)
+}
+
+/// A_Circ from EPA SWMM 5.2.4 `xsect.dat`, copied entry for entry.
+pub const A_CIRC: [f64; 51] = [
+    0.0, 0.00471, 0.0134, 0.024446, 0.0374, 0.05208,
+    0.0680, 0.08505, 0.1033, 0.12236, 0.1423, 0.16310,
+    0.1845, 0.20665, 0.2292, 0.25236, 0.2759, 0.29985,
+    0.3242, 0.34874, 0.3736, 0.39878, 0.4237, 0.44907,
+    0.4745, 0.500, 0.5255, 0.55093, 0.5763, 0.60135,
+    0.6264, 0.65126, 0.6758, 0.70015, 0.7241, 0.74764,
+    0.7708, 0.79335, 0.8154, 0.83690, 0.8576, 0.87764,
+    0.8967, 0.91495, 0.9320, 0.94792, 0.9626, 0.97555,
+    0.9866, 0.99516, 1.000,
+];
+
+/// Y_Circ from EPA SWMM 5.2.4 `xsect.dat`, copied entry for entry.
+pub const Y_CIRC: [f64; 51] = [
+    0.0, 0.05236, 0.08369, 0.11025, 0.13423, 0.15643,
+    0.17755, 0.19772, 0.21704, 0.23581, 0.25412, 0.27194,
+    0.28948, 0.30653, 0.32349, 0.34017, 0.35666, 0.37298,
+    0.38915, 0.40521, 0.42117, 0.43704, 0.45284, 0.46858,
+    0.4843, 0.50000, 0.51572, 0.53146, 0.54723, 0.56305,
+    0.57892, 0.59487, 0.61093, 0.62710, 0.64342, 0.65991,
+    0.67659, 0.69350, 0.71068, 0.72816, 0.74602, 0.76424,
+    0.78297, 0.80235, 0.82240, 0.84353, 0.86563, 0.88970,
+    0.91444, 0.94749, 1.0,
+];
+
+/// R_Circ from EPA SWMM 5.2.4 `xsect.dat`, copied entry for entry.
+pub const R_CIRC: [f64; 51] = [
+    0.0100, 0.0528, 0.1048, 0.1556, 0.2052, 0.254,
+    0.3016, 0.3484, 0.3944, 0.4388, 0.4824, 0.5248,
+    0.5664, 0.6064, 0.6456, 0.6836, 0.7204, 0.7564,
+    0.7912, 0.8244, 0.8568, 0.888, 0.9176, 0.9464,
+    0.9736, 1.00, 1.024, 1.048, 1.070, 1.0912,
+    1.110, 1.1272, 1.144, 1.1596, 1.174, 1.1848,
+    1.194, 1.2024, 1.210, 1.2148, 1.217, 1.2172,
+    1.215, 1.2104, 1.203, 1.192, 1.178, 1.1584,
+    1.132, 1.094, 1.000,
+];

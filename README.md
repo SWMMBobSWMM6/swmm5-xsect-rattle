@@ -1,0 +1,85 @@
+# swmm5-xsect-rattle
+
+EPA SWMM 5.2.4's circular cross-section lookup, ported to [Rattle](https://github.com/anthropics/rattle) (Anthropic's verified Rust-like language, research preview released 17 December 2026), with a spec in AnTT that is checked against EPA's compiled C bit for bit.
+
+This is step 1 of putting SWMM5 under Rattle: the table `lookup()` in `src/solver/xsect.c` that every circular and force-main conduit uses for area, depth and hydraulic radius.
+
+## What is checked, and what is not yet
+
+| Piece | Status |
+|---|---|
+| `rattle/specs/Lib.antt`, the spec of EPA's `lookup()` and `xsect_getAofY` (circular), in IEEE 754 binary64, operation for operation | **Checked by AnTT** |
+| The spec gives the same 64 bits as EPA's compiled C at 852 inputs on each of A_Circ, Y_Circ and R_Circ (2,556 cases) | **Checked by AnTT**, by computation (`refl`), and rechecked by AnTT's slow verified kernel |
+| The three circular tables meet the port's table bound; the port's domain lies inside the range where EPA's `(int)` cast is defined | **Checked by AnTT** |
+| x = -1, -0.0, NaN, +inf and 10¹² lie outside the domain, and at x = -1 EPA's index is -50 | **Checked by AnTT** |
+| `rattle/src/lib.rt`: the Rattle port with `requires`/`ensures` contracts | **Written, not yet compiled.** The Rattle compiler needs a 4 to 6 hour bootstrap on 12 cores and 32 GiB; this session had 2 cores and 7 GiB |
+| `rattle/proofs/`: the program-level proofs (no NaN, the cast fits, the code computes the spec) | **Not done.** Only the default tactic is set; the float goals are listed in `proofs/Lib.antt` |
+
+So the spec is pinned to EPA's real behaviour. The port has not yet been proved to meet that spec.
+
+## The finding: EPA's `lookup()` has no guard on its index
+
+`src/solver/xsect.c`, line 1474, as it is in 5.2.4:
+
+```c
+    delta = 1.0 / ((double)nItems-1);
+    i = (int)(x / delta);
+    if ( i >= nItems - 1 ) return table[nItems-1];
+    ...
+    y = table[i] + (x - x0) * (table[i+1] - table[i]) / delta;
+```
+
+There is no check that `i >= 0`, and in C `(int)` of a NaN or of a number past `INT_MAX` is undefined. On x86 it gives `INT_MIN`. From `c/crash_demo.c`, calling EPA's own `lookup()` on A_Circ:
+
+| y/yFull | `(int)(x/delta)` | Result |
+|---|---|---|
+| 0.5 | 25 | 0.5 |
+| -1 | -50 | A read 50 slots before the table: a different garbage value from run to run (1.5e-323, 9.9e-324) |
+| 10¹² | -2147483648 | Segmentation fault |
+| NaN | -2147483648 | Segmentation fault |
+
+`xsect_getAofY` returns 0 for `y <= 0.0`, but a NaN fails that test and reaches `lookup()`. A dynamic wave run that produces a NaN depth therefore crashes inside the geometry routine, not with an error message. This is the kind of fault Rattle won't compile: in the port the cast is `(x / delta).trunc() as usize`, and Rattle makes the code prove that the value is whole, isn't -0 and fits. The only way to prove that is the `domain` clause, so every caller must now show its depth ratio is a positive finite number no larger than 2^25.
+
+## How it was checked
+
+1. `c/lookup_epa.c` is EPA's `lookup()` copied verbatim, and `c/tables.h` holds A_Circ, Y_Circ and R_Circ copied from `xsect.dat`.
+2. `c/gen_cases.c` runs it on 852 inputs per table (every segment end k/50 and its two float neighbours, the low-end quadratic, values above 1 up to 2^25, and 100 pseudo-random points) and writes the result bits. gcc -O0, gcc -O2 and clang -O2 give identical files, with no FMA contraction.
+3. `spec-check/` is an AnTT project. `Spec.antt` is a link to the crate's own `rattle/specs/Lib.antt`, so the file checked is the file the contracts use. `Agreement.antt` proves that the spec matches every case, and `Domain.antt` proves the domain facts.
+4. Mutation tests, to be sure the check has teeth:
+   - One result changed by one ulp: rejected.
+   - The spec's `((x-x0)*(t1-t0))/delta` regrouped as `(x-x0)*((t1-t0)/delta)`, which is the same in real arithmetic but rounds differently: rejected on all three tables.
+   - The low-end quadratic switched off: rejected.
+
+   The spec is EPA's arithmetic exactly, not a close approximation.
+
+Checking takes about 2 seconds. AnTT's slow kernel, which Anthropic verified via Aeneas, rechecks all 5,530 items in about half a second. Both trust AnTT's native big-number extension (`nat`) for 889 answers.
+
+## Reproduce
+
+```sh
+git clone https://github.com/anthropics/rattle
+git clone https://github.com/SWMMBobSWMM6/swmm5-xsect-rattle   # beside it
+(cd rattle/antt && cargo build --release -p antt -p antt-core)
+#   under 9 GiB of memory, add: -j1 --config profile.release.lto=false --config profile.release.codegen-units=16
+#   the pinned nightly wasn't reachable here; stable Rust 1.97 built antt without changes
+./swmm5-xsect-rattle/check.sh
+```
+
+## Finishing step 1 (needs the Rattle compiler)
+
+On a machine with 12 cores and 32 GiB: `cd rattle/rattle && ./bootstrap.sh`, put this crate in a Bazel module that names `@rattle` (see `rattle/tests/outside`), then `bazel run //rattle:swmm_xsect.dev`. Expected open goals: the cast, the NaN goal for each float operation, and `value`. Follow the pattern of `rattle/tests/programs/quadratic/roots/proofs/NoNan.antt`. After that come monotonicity over floats (the float version of the SwmmXsect Lean theorems) and the area↔depth round trip.
+
+## Layout
+
+```
+c/            EPA's lookup() verbatim, the tables, the case generator, cases.txt, crash_demo.c
+rattle/       the Rattle crate: src/lib.rt, specs/Lib.antt, proofs/Lib.antt, BUILD.bazel
+spec-check/   AnTT project: Spec (link to rattle/specs/Lib.antt), Agreement, Domain
+check.sh      rebuilds the cases and runs both AnTT checks
+```
+
+## Credits and AI use
+
+EPA SWMM 5.2.4 source is public domain (US EPA). Rattle and AnTT are © 2026 Anthropic PBC, Apache-2.0; this project builds against them and copies none of their code.
+
+AI use: Claude (Anthropic, Opus 5.5) did most of this work at Robert Dickinson's direction. It read the Rattle and AnTT documentation, wrote the Rattle port, the AnTT spec and theorems, and the C harness, built AnTT, ran the checks and mutation tests, and wrote this README. Robert Dickinson chose the target (step 1, the circular cross-section kernel) and the direction. Every "checked" claim above comes from a run of the tools, not from the AI's judgement. Bob is responsible for what is published.
