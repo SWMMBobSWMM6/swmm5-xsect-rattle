@@ -108,12 +108,12 @@ git clone https://github.com/SWMMBobSWMM6/swmm5-xsect-rattle   # beside it
 
 ## Building Rattle on Windows (WSL2)
 
-A Windows PC with enough memory can run the bootstrap in WSL2. WSL2 gives Linux half the PC's memory unless told otherwise, so first create `%UserProfile%\.wslconfig`, for example on a 32 GB, 24-core PC:
+A Windows PC with enough memory can run the bootstrap in WSL2. WSL2 gives Linux half the PC's memory unless told otherwise, so first create `%UserProfile%\.wslconfig`, for example on a 32 GB PC. Keep `processors` at 12 even if the PC has more: the later build stages start one job per processor, and Rattle sizes the build at 12 cores with 32 GiB:
 
 ```ini
 [wsl2]
 memory=28GB
-processors=24
+processors=12
 swap=32GB
 ```
 
