@@ -106,6 +106,26 @@ git clone https://github.com/SWMMBobSWMM6/swmm5-xsect-rattle   # beside it
 ./swmm5-xsect-rattle/check.sh
 ```
 
+## Building Rattle on Windows (WSL2)
+
+A Windows PC with enough memory can run the bootstrap in WSL2. WSL2 gives Linux half the PC's memory unless told otherwise, so first create `%UserProfile%\.wslconfig`, for example on a 32 GB, 24-core PC:
+
+```ini
+[wsl2]
+memory=28GB
+processors=24
+swap=32GB
+```
+
+Then, in PowerShell, `wsl --install -d Ubuntu` if Ubuntu isn't installed, or `wsl --shutdown` if it is, so the settings take effect. In Ubuntu:
+
+```sh
+mkdir -p ~/rattle-work && git clone https://github.com/SWMMBobSWMM6/swmm5-xsect-rattle ~/rattle-work/swmm5-xsect-rattle
+bash ~/rattle-work/swmm5-xsect-rattle/tools/build_rattle_wsl.sh
+```
+
+`tools/build_rattle_wsl.sh` installs the packages, rustup and bazelisk, clones Rattle beside this repo, and runs `./bootstrap.sh`, logging to `~/rattle-work/bootstrap.log`.
+
 ## Finishing step 1 (needs the Rattle compiler)
 
 On a machine with 12 cores and 32 GiB: `cd rattle/rattle && ./bootstrap.sh`, put this crate in a Bazel module that names `@rattle` (see `rattle/tests/outside`), then `bazel run //rattle:swmm_xsect.dev`. Expected open goals: the cast, the NaN goal for each float operation, and `value`. Follow the pattern of `rattle/tests/programs/quadratic/roots/proofs/NoNan.antt`. After that come monotonicity over floats (the float version of the SwmmXsect Lean theorems) and the area↔depth round trip.
