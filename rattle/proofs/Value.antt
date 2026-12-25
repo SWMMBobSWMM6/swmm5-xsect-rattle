@@ -1,0 +1,67 @@
+-- Why the port computes the spec's `lookup`, which the spec-check project ties to EPA's compiled C.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.swmm_xsect.crate.proofs.Steps use bend, line
+from Rattle.swmm_xsect.specs use at, delta, from_index, fzero, lookup, segment
+from RattleFloats.Ieee use Float, add, binary64, div, lt, to_signed
+from RattleGenerated.Prelude use Some
+from RattleIntegers.Integer use pos
+from native.Bool use leb, ltb
+from native.List use get_elem?, get_or
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub entry_at : (t : List Float) (i : ℕ) (v : Float) → get_elem? t i ≡ Some v → at t i ≡ v
+entry_at [] _ _ is = absurd (grind only is)
+entry_at (u ∷ _) zero v is = grind only is
+entry_at (_ ∷ rest) (suc i) v is = entry_at rest i v is
+
+pub past_end : (t : List Float) (x : Float) (n : ℕ) (v : Float)
+    → to_signed 64 (div binary64 x delta) ≡ pos n
+    → 50 ≤ n
+    → get_elem? t 50 ≡ Some v
+    → v ≡ lookup t x
+past_end t x n v index late is =
+    let test : leb 50 n ≡ true = grind only late in
+    sym (ap (from_index t x) index ∙ rw test (entry_at t 50 v is))
+
+-- The value before the last test, and after it.
+abbrev pub middle : List Float → Float → ℕ → Float
+middle t x i =
+    let y : Float = line x (at t i) (at t (i + 1)) i in
+    let y2 : Float = add binary64 y (bend x (at t i) (at t (i + 1)) (at t (i + 2)) i) in
+    cond (ltb i 2) (cond (lt fzero y2) y2 y) y
+
+segment_is : (t : List Float) (x : Float) (i : ℕ)
+    → segment t x i ≡ cond (lt (middle t x i) fzero) fzero (middle t x i)
+segment_is t x i = refl
+
+mod _ (t : List Float) (x a b : Float) (i : ℕ)
+    (ea : get_elem? t i ≡ Some a) (eb : get_elem? t (i + 1) ≡ Some b) where
+  pub plain : 2 ≤ i → line x a b i ≡ middle t x i
+  plain late =
+      let test : ltb i 2 ≡ false = grind only late in
+      rw (test, entry_at t i a ea, entry_at t (i + 1) b eb) refl
+
+  mod _ (c : Float) (ec : get_elem? t (i + 2) ≡ Some c) (early : i < 2) where
+    pub bent_up : lt fzero (add binary64 (line x a b i) (bend x a b c i)) ≡ true
+        → add binary64 (line x a b i) (bend x a b c i) ≡ middle t x i
+    bent_up up =
+        let test : ltb i 2 ≡ true = grind only early in
+        rw (test, entry_at t i a ea, entry_at t (i + 1) b eb, entry_at t (i + 2) c ec, up) refl
+
+    pub not_up : lt fzero (add binary64 (line x a b i) (bend x a b c i)) ≡ false
+        → line x a b i ≡ middle t x i
+    not_up up =
+        let test : ltb i 2 ≡ true = grind only early in
+        rw (test, entry_at t i a ea, entry_at t (i + 1) b eb, entry_at t (i + 2) c ec, up) refl
+
+pub in_table : (t : List Float) (x : Float) (n i : ℕ) (r : Float)
+    → to_signed 64 (div binary64 x delta) ≡ pos n
+    → i ≡ n
+    → i < 50
+    → r ≡ cond (lt (middle t x i) fzero) fzero (middle t x i)
+    → r ≡ lookup t x
+in_table t x n i r index same few is =
+    let test : leb 50 n ≡ false = grind only (few, same) in
+    is ∙ ap (λ k. segment t x k) same ∙ sym (ap (from_index t x) index ∙ rw test refl)

@@ -1,17 +1,201 @@
--- Proofs for swmm_xsect. NOT YET CHECKED BY THE RATTLE COMPILER: see ../../README.md.
---
--- The default tactic below closes the integer goals (each table index is in bounds, since
--- `i < 50` on the path that reads `table[i + 1]`, and `i < 2` on the path that reads
--- `table[i + 2]`). The goals it is expected to leave open are the float ones:
---   * the `as usize` cast: `trunc (x / delta)` is whole, not -0, and fits, from `domain`;
---   * each float operation is not a NaN, from `domain` and `table_ok` (every operand is finite
---     and bounded, and the only divisors are delta and delta * delta, which are nonzero);
---   * `value`: the code computes `specs.lookup`, one MIR step per spec `let`.
--- `lookup_guarded` should need only one lemma: after both guards, `lt fzero x` and `not (lt one x)`
--- give `in_domain x`, so the call to `lookup` meets its `domain` clause.
--- The NaN goals follow the pattern of rattle/tests/programs/quadratic/roots/proofs/NoNan.antt.
-
+-- Proofs for swmm_xsect.
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Small
+pub mod Pieces
+pub mod Steps
+pub mod Index
+pub mod Value
 
-pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.swmm_xsect.crate.needs use
+    lookup-returns-goal, lookup-returns-clause-not_nan-goal, lookup-cast-i-goal, lookup-returns-then-i-goal, lookup_guarded-returns-then-x-gt-clause-not_nan-goal, lookup-returns-then-i-clause-not_nan-goal,
+    lookup-not_nan_sub-y-2-goal, lookup-not_nan_mul-y-goal, lookup-not_nan_div-y-goal, lookup-not_nan_add-y-goal, lookup-not_nan_sub-y2-goal, lookup-not_nan_sub-y2-then-i-lt2-goal, lookup-not_nan_mul-y2-goal, lookup-not_nan_div-y2-goal, lookup-not_nan_div-y2-then-i-lt2-goal, lookup-not_nan_sub-y2-then-i-lt2-2-goal, lookup-not_nan_div-y2-then-i-lt2-2-goal, lookup-not_nan_add-y2-goal, lookup-not_nan_mul-y2-then-i-lt2-2-goal, lookup-not_nan_add-y2-then-i-lt2-goal
+from Rattle.swmm_xsect.crate.proofs.Pieces use element_small, ratio_small
+from Rattle.swmm_xsect.crate.proofs.Small use no_nan, number
+use Rattle.swmm_xsect.crate.proofs.Steps as Steps
+from Rattle.swmm_xsect.crate.proofs.Index use index_of
+from Rattle.swmm_xsect.crate.proofs.Value use bent_up, in_table, middle, not_up, past_end, plain
+from Prim.Native.Nat use ◌<◌
+from RattleGenerated.Prelude use inl, inr
+from RattleIeee.Arithmetic use add, div, to_whole, toward_zero
+from RattleIeee.Compare use lt
+from RattleIeee.Float use binary64, canonicalize, is_nan
+from Rattle.swmm_xsect.specs use fzero
+from std.Bool use cond, false, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+
+pub lookup_guarded-returns-then-x-gt-clause-not_nan {𝓁} : lookup_guarded-returns-then-x-gt-clause-not_nan-goal {𝓁}
+lookup_guarded-returns-then-x-gt-clause-not_nan known =
+    no_nan 1 _ (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+
+pub lookup-returns-then-i-clause-not_nan {𝓁} : lookup-returns-then-i-clause-not_nan-goal {𝓁}
+lookup-returns-then-i-clause-not_nan known =
+    no_nan 1 _ (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+
+pub lookup-not_nan_sub-y-2 {𝓁} : lookup-not_nan_sub-y-2-goal {𝓁}
+lookup-not_nan_sub-y-2 known =
+    number 2 _ (Steps.rise known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)
+        known.element-table.value known.element-table-2.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+        (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is))
+
+pub lookup-not_nan_mul-y {𝓁} : lookup-not_nan_mul-y-goal {𝓁}
+lookup-not_nan_mul-y known =
+    rw (known.x0.is, known.delta.is) (number 28 _ (Steps.area known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)
+        known.element-table.value known.element-table-2.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+        (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)))
+
+pub lookup-not_nan_div-y {𝓁} : lookup-not_nan_div-y-goal {𝓁}
+lookup-not_nan_div-y known =
+    rw (known.x0.is, known.delta.is) (number 34 _ (Steps.slope known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)
+        known.element-table.value known.element-table-2.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+        (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)))
+
+pub lookup-not_nan_add-y {𝓁} : lookup-not_nan_add-y-goal {𝓁}
+lookup-not_nan_add-y known =
+    rw (known.x0.is, known.delta.is) (number 35 _ (Steps.straight known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)
+        known.element-table.value known.element-table-2.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+        (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)))
+
+pub lookup-not_nan_sub-y2 {𝓁} : lookup-not_nan_sub-y2-goal {𝓁}
+lookup-not_nan_sub-y2 known =
+    rw (known.x0.is, known.delta.is) (number 26 _ (Steps.from_start known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)))
+
+pub lookup-not_nan_sub-y2-then-i-lt2 {𝓁} : lookup-not_nan_sub-y2-then-i-lt2-goal {𝓁}
+lookup-not_nan_sub-y2-then-i-lt2 known =
+    rw (known.x1.is, known.delta.is) (number 26 _ (Steps.from_end known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)))
+
+pub lookup-not_nan_mul-y2 {𝓁} : lookup-not_nan_mul-y2-goal {𝓁}
+lookup-not_nan_mul-y2 known =
+    rw (known.x0.is, known.x1.is, known.delta.is) (number 52 _ (Steps.square known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)))
+
+pub lookup-not_nan_div-y2 {𝓁} : lookup-not_nan_div-y2-goal {𝓁}
+lookup-not_nan_div-y2 known =
+    rw (known.x0.is, known.x1.is, known.delta.is) (number 64 _ (Steps.part known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)))
+
+pub lookup-not_nan_div-y2-then-i-lt2 {𝓁} : lookup-not_nan_div-y2-then-i-lt2-goal {𝓁}
+lookup-not_nan_div-y2-then-i-lt2 known =
+    number 1 _ (Steps.half known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)
+        known.element-table.value known.element-table-2.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+        (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is))
+
+pub lookup-not_nan_sub-y2-then-i-lt2-2 {𝓁} : lookup-not_nan_sub-y2-then-i-lt2-2-goal {𝓁}
+lookup-not_nan_sub-y2-then-i-lt2-2 known =
+    number 2 _ (Steps.less known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)
+        known.element-table.value known.element-table-2.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+        (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is))
+
+pub lookup-not_nan_div-y2-then-i-lt2-2 {𝓁} : lookup-not_nan_div-y2-then-i-lt2-2-goal {𝓁}
+lookup-not_nan_div-y2-then-i-lt2-2 known =
+    number 1 _ (Steps.half_last known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)
+        known.element-table.value known.element-table-2.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+        (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+        known.element-table-3.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-3.value.0 known.element-table-3.is))
+
+pub lookup-not_nan_add-y2 {𝓁} : lookup-not_nan_add-y2-goal {𝓁}
+lookup-not_nan_add-y2 known =
+    number 3 _ (Steps.second known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)
+        known.element-table.value known.element-table-2.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+        (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+        known.element-table-3.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-3.value.0 known.element-table-3.is))
+
+pub lookup-not_nan_mul-y2-then-i-lt2-2 {𝓁} : lookup-not_nan_mul-y2-then-i-lt2-2-goal {𝓁}
+lookup-not_nan_mul-y2-then-i-lt2-2 known =
+    rw (known.x0.is, known.x1.is, known.delta.is) (number 67 _ (Steps.bent known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)
+        known.element-table.value known.element-table-2.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+        (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+        known.element-table-3.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-3.value.0 known.element-table-3.is)))
+
+pub lookup-not_nan_add-y2-then-i-lt2 {𝓁} : lookup-not_nan_add-y2-then-i-lt2-goal {𝓁}
+lookup-not_nan_add-y2-then-i-lt2 known =
+    rw (known.y.is, known.x0.is, known.x1.is, known.delta.is) (number 68 _ (Steps.curve known.args.x (ratio_small known.args.x known.ranges.x.0 known.requires.domain) known.i.result (omega only known.if-i.is)
+        known.element-table.value known.element-table-2.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+        (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+        known.element-table-3.value (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-3.value.0 known.element-table-3.is)))
+
+pub lookup-cast-i {𝓁} : lookup-cast-i-goal {𝓁}
+lookup-cast-i known =
+    let it = index_of known.args.x known.trunc.result known.ranges.x.0 known.requires.domain
+        (subst (λ d. canonicalize known.trunc.result ≡ to_whole toward_zero binary64 (div binary64 known.args.x d))
+          known.delta.is known.trunc.ensures.value) in
+    (it.is_whole, rw (it.cast, known.wide_words.address_space) (omega, omega (it.few)))
+
+pub lookup-returns-then-i {𝓁} : lookup-returns-then-i-goal {𝓁}
+lookup-returns-then-i known =
+    let it = index_of known.args.x known.trunc.result known.ranges.x.0 known.requires.domain
+        (subst (λ d. canonicalize known.trunc.result ≡ to_whole toward_zero binary64 (div binary64 known.args.x d))
+          known.delta.is known.trunc.ensures.value) in
+    let same : known.i.result ≡ it.n = known.i.is ∙ rw it.cast refl in
+    past_end known.args.table.now known.args.x it.n known.element-table.value it.spec
+      (omega only (known.if-i.is, same)) known.element-table.is
+
+pub lookup-returns {𝓁} : lookup-returns-goal {𝓁}
+lookup-returns known =
+    let t = known.args.table.now in
+    let x = known.args.x in
+    let i = known.i.result in
+    let a = known.element-table.value in
+    let b = known.element-table-2.value in
+    let few : i < 50 = omega only known.if-i.is in
+    let ly : known.y.result ≡ Steps.line x a b i = known.y.is ∙ rw (known.x0.is, known.delta.is) refl in
+    let ea = known.element-table.is in
+    let eb = known.element-table-2.is in
+    let mid : known.if-i-lt2.y ≡ middle t x i = elim known.if-i-lt2.branch [
+      | inl way ↦
+          let c = way.element-table-3.value in
+          let ec = way.element-table-3.is in
+          let early = way.if-i-lt2.is in
+          let l2 : way.y2.result ≡ add binary64 (Steps.line x a b i) (Steps.bend x a b c i) =
+            way.y2.is ∙ rw (known.y.is, known.x0.is, known.x1.is, known.delta.is) refl in
+          way.y-is ∙ elim way.if-y2-gt0.branch [
+            | inl up ↦ up.y-is ∙ l2
+                ∙ bent_up t x a b i ea eb c ec early (subst (λ z. lt fzero z ≡ true) l2 up.if-y2-gt0.is)
+            | inr down ↦ down.y-is ∙ ly
+                ∙ not_up t x a b i ea eb c ec early (subst (λ z. lt fzero z ≡ false) l2 down.if-y2-gt0.is)
+          ]
+      | inr way ↦ way.y-is ∙ ly ∙ plain t x a b i ea eb way.if-i-lt2.is
+    ] in
+    let last : known.if-y-lt0.y ≡ cond (lt known.if-i-lt2.y fzero) fzero known.if-i-lt2.y =
+      elim known.if-y-lt0.branch [
+        | inl low ↦ low.y-is ∙ rw low.if-y-lt0.is refl
+        | inr fine ↦ fine.y-is ∙ rw fine.if-y-lt0.is refl
+      ] in
+    let it = index_of known.args.x known.trunc.result known.ranges.x.0 known.requires.domain
+        (subst (λ d. canonicalize known.trunc.result ≡ to_whole toward_zero binary64 (div binary64 known.args.x d))
+          known.delta.is known.trunc.ensures.value) in
+    in_table t x it.n i known.if-y-lt0.y it.spec (known.i.is ∙ rw it.cast refl) few
+      (last ∙ ap (λ z. cond (lt z fzero) fzero z) mid)
+
+pub lookup-returns-clause-not_nan {𝓁} : lookup-returns-clause-not_nan-goal {𝓁}
+lookup-returns-clause-not_nan known =
+    let t = known.args.table.now in
+    let x = known.args.x in
+    let i = known.i.result in
+    let a = known.element-table.value in
+    let b = known.element-table-2.value in
+    let few : i < 50 = omega only known.if-i.is in
+    let ly : known.y.result ≡ Steps.line x a b i = known.y.is ∙ rw (known.x0.is, known.delta.is) refl in
+    let X = ratio_small x known.ranges.x.0 known.requires.domain in
+    let A = (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is) in
+    let B = (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is) in
+    let straight : is_nan known.y.result ≡ false =
+      subst (λ z. is_nan z ≡ false) (sym ly) (no_nan 35 _ (Steps.straight x X i few a b A B)) in
+    let mid : is_nan known.if-i-lt2.y ≡ false = elim known.if-i-lt2.branch [
+      | inl way ↦
+          let c = way.element-table-3.value in
+          let l2 : way.y2.result ≡ add binary64 (Steps.line x a b i) (Steps.bend x a b c i) =
+            way.y2.is ∙ rw (known.y.is, known.x0.is, known.x1.is, known.delta.is) refl in
+          let curve : is_nan way.y2.result ≡ false =
+            subst (λ z. is_nan z ≡ false) (sym l2) (
+              no_nan 68 _ (Steps.curve x X i few a b A B c
+                (element_small known.args.table.now known.requires.table_ok _ _ way.ranges-table-3.value.0 way.element-table-3.is))) in
+          subst (λ z. is_nan z ≡ false) (sym way.y-is) (elim way.if-y2-gt0.branch [
+            | inl up ↦ subst (λ z. is_nan z ≡ false) (sym up.y-is) curve
+            | inr down ↦ subst (λ z. is_nan z ≡ false) (sym down.y-is) straight
+          ])
+      | inr way ↦ subst (λ z. is_nan z ≡ false) (sym way.y-is) straight
+    ] in
+    elim known.if-y-lt0.branch [
+      | inl low ↦ subst (λ z. is_nan z ≡ false) (sym low.y-is) refl
+      | inr fine ↦ subst (λ z. is_nan z ≡ false) (sym fine.y-is) mid
+    ]

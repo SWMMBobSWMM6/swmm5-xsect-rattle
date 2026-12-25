@@ -1,0 +1,79 @@
+-- What the port's float operations are given: a depth ratio in the domain, table entries, a small
+-- whole number and the constants, each with a power of 2 that bounds it.
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌, ◌<◌, ◌^◌
+from Rattle.swmm_xsect.crate.proofs.Small use
+    Apart, Small, add_small, div_small, int_small, mul_small, small_of_le, sub_small, widen
+from Rattle.swmm_xsect.specs use InDomain, ModerateTable, bounded, delta, fzero, in_domain, limit, one, two
+from RattleFloats.Ieee use Float, add, binary64, div, fin, fits, inf, is_nan, le, mul, nan, of_int, sub, with_sign
+from RattleFloats.Proofs.Bounds use T_of_true
+from RattleFloats.Proofs.ErrorFree use Good
+from RattleFloats.Proofs.FloatOps use le_iff
+from RattleFloats.Solve.Rat use atom, follows, lin
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use IsFinite, val
+from RattleIntegers.Integer use negsuc, pos
+from native.List use get_elem?
+from reals.Rational.Rat use nat, ℚ, 𝟙, ◌//◌
+from reals.Rational.RatLaws use ℚ_algebra, nat_mono
+from reals.Solver.Order use mul_mono
+use reals.Rational.Rat as Q
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from RattleGenerated.Prelude use None, Option, Some
+from std.Path use refl, subst, sym, ◌≡◌
+
+pub ratio_small : (x : Float) → T (fits binary64 x) → InDomain x → Small 25 x
+unfolding val
+ratio_small (fin false m e) fit dom =
+    small_of_le 25 (fin false m e) limit tt fit tt refl (T_of_true _ dom)
+ratio_small (fin true m e) _ dom = absurd (grind_qf only dom)
+ratio_small (inf _) _ dom = absurd (grind_qf only dom)
+ratio_small (nan _ _ _) _ dom = absurd (grind_qf only dom)
+
+entry : (v : Float)
+    → T (fits binary64 v) → is_nan v ≡ false → le (with_sign false v) two ≡ true → Small 1 v
+unfolding val
+entry (fin s m e) fit _ h = small_of_le 1 (fin s m e) two tt fit tt refl (T_of_true _ h)
+entry (inf _) _ _ h = absurd (grind_qf only h)
+entry (nan _ _ _) _ h _ = absurd (grind_qf only h)
+
+pub element_small : (t : List Float) → ModerateTable t → (i : ℕ) (v : Float)
+    → T (fits binary64 v) → get_elem? t i ≡ Some v → Small 1 v
+element_small [] _ _ _ _ is = absurd (grind only is)
+element_small (u ∷ rest) ok zero v fit is =
+    let same : u ≡ v = grind only is in
+    entry v fit (subst (λ z. is_nan z ≡ false) same (grind_qf only ok))
+      (subst (λ z. le (with_sign false z) two ≡ true) same (grind_qf only ok))
+element_small (u ∷ rest) ok (suc i) v fit is =
+    element_small rest (grind_qf only ok) i v fit (grind only is)
+
+pub delta_small : Small 0 delta
+unfolding val fits
+delta_small = small_of_le 0 delta one tt tt tt refl tt
+
+pub delta_apart : Apart 6 delta
+unfolding val
+delta_apart =
+    let h : Q.◌≤◌ (1 // 64) (val delta) = (le_iff (fin false 1 (negsuc 5)) delta tt tt).0 tt in
+    lin (mul_mono ℚ_algebra _ _ (nat 64) (nat_mono 0 64 omega) h) (reify atom) unfold follows in tt
+
+pub square_apart : Apart 12 (mul binary64 delta delta)
+unfolding val
+square_apart =
+    let h : Q.◌≤◌ (1 // 4096) (val (mul binary64 delta delta)) =
+      (le_iff (fin false 1 (negsuc 11)) (mul binary64 delta delta) tt tt).0 tt in
+    lin (mul_mono ℚ_algebra _ _ (nat 4096) (nat_mono 0 4096 omega) h) (reify atom) unfold follows in tt
+
+pub one_small : Small 0 one
+unfolding val fits
+one_small = small_of_le 0 one one tt tt tt refl tt
+
+pub two_good : Good two
+unfolding fits
+two_good = (tt, tt)
+
+pub two_apart : Apart 0 two
+unfolding val
+two_apart =
+    let h : Q.◌≤◌ 𝟙 (val two) = (le_iff one two tt tt).0 tt in
+    lin h (reify atom) unfold follows in tt

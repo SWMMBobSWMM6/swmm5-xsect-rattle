@@ -1,0 +1,166 @@
+-- Small k x: the double x is finite, fits its format and has |x| ≤ 2 ^ k. Each operation keeps such
+-- a bound, so a chain of them never overflows and never makes a NaN.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌ as ◌+ℕ◌, ◌*◌ as ◌*ℕ◌, ◌≤◌ as ◌≤ℕ◌, ◌<◌ as ◌<ℕ◌, ◌^◌
+use RattleFloats.Ieee as F
+from RattleFloats.Ieee use Float, binary64, fin, finite, fits, inf, is_nan, nan, with_sign
+from RattleFloats.Proofs.ErrorFree use
+    Good, Held-two^, add_good, div-fits, in_range, mul_good, sub_good, with_sign-fits
+from RattleFloats.Proofs.FloatOps use abs_val, div_val, le_iff
+from RattleFloats.Proofs.Rounding use abs-fl, fl_mono
+from RattleFloats.Proofs.Whole use of_int_exact
+from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use IsFinite, fl, val
+from RattleIntegers.Integer use pos
+from native.Nat use le_trans, pow-add, pow-le-pow_right, pow-suc
+from reals.Rational.Rat use abs, inv, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use reals.Rational.RatLaws as QL
+from reals.Rational.RatLaws use ℚ_algebra
+use reals.Solver.Order as Ord
+from std.Bool use Bool, false, not, true
+from std.Path use ap, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Small : ℕ → Float → Type 0
+Small k x = Good x × (abs (val x) ≤ nat (2 ^ k))
+
+two_mono : (j k : ℕ) → j ≤ℕ k → nat (2 ^ j) ≤ nat (2 ^ k)
+two_mono j k h = QL.nat_mono _ _ (pow-le-pow_right omega h)
+
+two-suc : (k : ℕ) → nat (2 ^ suc k) ≡ nat (2 ^ k) + nat (2 ^ k)
+two-suc k = ap nat (omega (pow-suc 2 k)) ∙ QL.nat-add _ _
+
+two-add : (j k : ℕ) → nat (2 ^ (j +ℕ k)) ≡ nat (2 ^ j) * nat (2 ^ k)
+two-add j k = ap nat (pow-add 2 j k) ∙ QL.nat-mul _ _
+
+pub widen : (j k : ℕ) (x : Float) → j ≤ℕ k → Small j x → Small k x
+widen j k x h s = (s.0, QL.≤_trans _ _ _ s.1 (two_mono j k h))
+
+-- Rounding does not pass a power of 2.
+round_small : (k : ℕ) (q : ℚ) → abs q ≤ nat (2 ^ k) → abs (fl binary64 q) ≤ nat (2 ^ k)
+round_small k q h =
+    subst₂ ◌≤◌ (sym (abs-fl binary64 q)) (Held-two^ k) (fl_mono binary64 _ _ h)
+
+mod _ (k : ℕ) (fine : k ≤ℕ 1020) where
+  bounded_ok : (q : ℚ) → abs q ≤ nat (2 ^ k) → abs q ≤ nat (2 ^ 1020)
+  bounded_ok q h = QL.≤_trans _ _ _ h (two_mono k 1020 fine)
+
+  finish : (r : Float) (q : ℚ)
+      → abs q ≤ nat (2 ^ k)
+      → Good r × (val r ≡ fl binary64 q)
+      → Small k r
+  finish r q h g = (g.0, subst (λ v. abs v ≤ nat (2 ^ k)) (sym g.1) (round_small k q h))
+
+sum_bound : (k : ℕ) (a b : ℚ)
+    → abs a ≤ nat (2 ^ k)
+    → abs b ≤ nat (2 ^ k)
+    → abs (a + b) ≤ nat (2 ^ suc k)
+sum_bound k a b p q =
+    lin (p & q & Ord.abs-add ℚ_algebra a b & two-suc k) (reify atom) unfold follows in tt
+
+diff_bound : (k : ℕ) (a b : ℚ)
+    → abs a ≤ nat (2 ^ k)
+    → abs b ≤ nat (2 ^ k)
+    → abs (a - b) ≤ nat (2 ^ suc k)
+diff_bound k a b p q =
+    let a1 = Ord.≤-abs ℚ_algebra a in
+    let a2 = Ord.neg-≤-abs ℚ_algebra a in
+    let b1 = Ord.≤-abs ℚ_algebra b in
+    let b2 = Ord.neg-≤-abs ℚ_algebra b in
+    Ord.abs-≤ ℚ_algebra _ _
+      (lin (p & q & a1 & b2 & two-suc k) (reify atom) unfold follows in tt)
+      (lin (p & q & a2 & b1 & two-suc k) (reify atom) unfold follows in tt)
+
+product_bound : (j k : ℕ) (a b : ℚ)
+    → abs a ≤ nat (2 ^ j)
+    → abs b ≤ nat (2 ^ k)
+    → abs (a * b) ≤ nat (2 ^ (j +ℕ k))
+product_bound j k a b p q =
+    subst₂ ◌≤◌ (sym (Ord.abs-mul ℚ_algebra a b)) (sym (two-add j k))
+      (Ord.mul_mono₂ ℚ_algebra _ _ _ _ (Ord.abs_nonneg ℚ_algebra a) (Ord.abs_nonneg ℚ_algebra b) p q)
+
+pub add_small : (k : ℕ) (x y : Float)
+    → suc k ≤ℕ 1020 → Small k x → Small k y → Small (suc k) (F.add binary64 x y)
+add_small k x y ok X Y =
+    let h = sum_bound k _ _ X.1 Y.1 in
+    finish (suc k) ok _ _ h (add_good x y X.0 Y.0 (bounded_ok (suc k) ok _ h))
+
+pub sub_small : (k : ℕ) (x y : Float)
+    → suc k ≤ℕ 1020 → Small k x → Small k y → Small (suc k) (F.sub binary64 x y)
+sub_small k x y ok X Y =
+    let h = diff_bound k _ _ X.1 Y.1 in
+    finish (suc k) ok _ _ h (sub_good x y X.0 Y.0 (bounded_ok (suc k) ok _ h))
+
+pub mul_small : (j k : ℕ) (x y : Float)
+    → (j +ℕ k) ≤ℕ 1020 → Small j x → Small k y → Small (j +ℕ k) (F.mul binary64 x y)
+mul_small j k x y ok X Y =
+    let h = product_bound j k _ _ X.1 Y.1 in
+    finish (j +ℕ k) ok _ _ h (mul_good x y X.0 Y.0 (bounded_ok (j +ℕ k) ok _ h))
+
+-- y is no smaller than 2 ^ -j.
+abbrev pub Apart : ℕ → Float → Type 0
+Apart j y = 𝟙 ≤ nat (2 ^ j) * val y
+
+apart_pos : (j : ℕ) (d : ℚ) → 𝟙 ≤ nat (2 ^ j) * d → 𝟘 < d
+apart_pos j d h low =
+    let n : 𝟘 ≤ nat (2 ^ j) = QL.nat_mono 0 _ omega in
+    let m : nat (2 ^ j) * d ≤ nat (2 ^ j) * 𝟘 =
+      subst₂ ◌≤◌ (QL.mul_comm _ _) (QL.mul_comm _ _) (Ord.mul_mono ℚ_algebra _ _ _ n low) in
+    lin (h & m) (reify atom) unfold follows in tt
+
+quotient_bound : (k j : ℕ) (a d : ℚ)
+    → 𝟙 ≤ nat (2 ^ j) * d
+    → a ≤ nat (2 ^ k)
+    → a / d ≤ nat (2 ^ (k +ℕ j))
+quotient_bound k j a d far h =
+    let positive = apart_pos j d far in
+    let nonzero : ¬ (d ≡ 𝟘) = λ e. lin (e & positive) (reify atom) unfold follows in tt in
+    let undo : a / d * d ≡ a =
+      lin (multiple a (QL.mul-inv d nonzero)) (reify atom) unfold follows in tt in
+    let n : 𝟘 ≤ nat (2 ^ k) = QL.nat_mono 0 _ omega in
+    let wide : 𝟙 * nat (2 ^ k) ≤ nat (2 ^ j) * d * nat (2 ^ k) = Ord.mul_mono ℚ_algebra _ _ _ n far in
+    let both : nat (2 ^ (k +ℕ j)) * d ≡ nat (2 ^ k) * nat (2 ^ j) * d =
+      ap (λ z. z * d) (two-add k j) in
+    Ord.mul_cancel ℚ_algebra _ _ d positive
+      (lin (undo & h & wide & both) (reify atom) unfold follows in tt)
+
+pub div_small : (k j : ℕ) (x y : Float)
+    → (k +ℕ j) ≤ℕ 1020
+    → Small k x → Good y → Apart j y → Small (k +ℕ j) (F.div binary64 x y)
+div_small k j x y ok X Y far =
+    let positive = apart_pos j (val y) far in
+    let a1 : val x ≤ nat (2 ^ k) =
+      lin (X.1 & Ord.≤-abs ℚ_algebra (val x)) (reify atom) unfold follows in tt in
+    let a2 : neg (val x) ≤ nat (2 ^ k) =
+      lin (X.1 & Ord.neg-≤-abs ℚ_algebra (val x)) (reify atom) unfold follows in tt in
+    let other = quotient_bound k j (neg (val x)) (val y) far a2 in
+    let h : abs (val x / val y) ≤ nat (2 ^ (k +ℕ j)) =
+      Ord.abs-≤ ℚ_algebra _ _ (quotient_bound k j (val x) (val y) far a1)
+        (lin other (reify atom) unfold follows in tt) in
+    let (p, v) =
+      div_val binary64 x y X.0.0 Y.0 (λ e. lin (e & positive) (reify atom) unfold follows in tt)
+        (in_range _ (bounded_ok (k +ℕ j) ok _ h)) in
+    finish (k +ℕ j) ok _ _ h ((p, div-fits binary64 x y), v)
+
+pub int_small : (n k : ℕ) → n ≤ℕ 2 ^ k → k ≤ℕ 53 → Small k (F.of_int binary64 (pos n))
+int_small n k h ok =
+    let (g, v) = of_int_exact (pos n) (le_trans h (pow-le-pow_right omega ok)) in
+    (g, subst (λ q. abs q ≤ nat (2 ^ k)) (sym v)
+      (subst (λ q. q ≤ nat (2 ^ k)) (sym (Ord.abs_of_nonneg ℚ_algebra _ (QL.nat_mono 0 n omega)))
+        (QL.nat_mono _ _ h)))
+
+pub no_nan : (k : ℕ) (x : Float) → Small k x → is_nan x ≡ false
+no_nan _ (fin _ _ _) _ = refl
+no_nan _ (inf _) h = absurd h.0.0
+no_nan _ (nan _ _ _) h = absurd h.0.0
+
+pub number : (k : ℕ) (x : Float) → Small k x → T (not (is_nan x))
+number k x h = subst (λ b. T (not b)) (sym (no_nan k x h)) tt
+
+-- From a comparison of the size of x with a power of 2.
+pub small_of_le : (k : ℕ) (x b : Float)
+    → IsFinite x → T (fits binary64 x) → IsFinite b → val b ≡ nat (2 ^ k)
+    → T (F.le (with_sign false x) b)
+    → Small k x
+small_of_le k x b X fit B is h =
+    let (p, v) = abs_val x X in
+    ((X, fit), subst₂ ◌≤◌ v is ((le_iff _ b p B).0 h))

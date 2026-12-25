@@ -1,0 +1,118 @@
+-- The table index `(x / delta).trunc() as usize`, which is `(int)(x / delta)` in EPA's C. On the
+-- domain the quotient is a number from 0 to 2 ^ 31, so its whole part is exact and the cast is defined.
+from Prim.Native.Nat use min, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.swmm_xsect.crate.proofs.Pieces use delta_apart, delta_small, ratio_small
+from Rattle.swmm_xsect.crate.proofs.Small use Small, div_small
+from Rattle.swmm_xsect.specs use InDomain, delta
+from RattleFloats.Ieee use
+    Float, binary64, canonicalize, div, down, fin, fits, inf, is_nan, is_sign_negative, nan, to_signed, up, with_sign
+from RattleFloats.Proofs.Bounds use T_of_true
+from RattleFloats.Support.Numbers use T
+from RattleFloats.Value use val
+from RattleIeee.Arithmetic use to_whole, toward_zero
+from RattleIeee.Convert use whole
+from RattleIeee.Round use round
+from RattleIntegers.Integer use neg_ℤ, pos
+from RattleSep.Proofs.Ieee.Exact use HasValue, round_whole
+from RattleSep.Proofs.Ieee.Fits use down_pos
+from RattleSep.Proofs.Ieee.Signs use with_sign-round
+from native.Bool use eqb, leb
+from native.Nat use div-le_of_le-mul, min-eq_left, mul-div_cancel, mul-mod_left
+from reals.Rational.Rat use abs, nat, ℚ, ◌//◌
+use reals.Rational.Rat as Q
+use reals.Rational.RatLaws as QL
+from reals.Rational.RatLaws use ℚ_algebra
+from reals.Solver.Order use mul_mono, ≤-abs
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Path use ap, refl, subst, subst₂, sym, ◌∙◌, ◌≡◌
+
+-- What the port asks of the truncated quotient w: it is whole and not -0, and the integer it
+-- stands for is the spec's own index, n.
+pub record Index (w q : Float) : Type 0 where
+  pub n : ℕ
+  pub few : n ≤ 2 ^ 31
+  pub is_whole : T (whole binary64 w)
+  pub cast : to_signed 64 w ≡ pos n
+  pub spec : to_signed 64 q ≡ pos n
+
+min_small : (n k : ℕ) → n ≤ k → pos (min n k) ≡ pos n
+min_small n k h = ap pos (min-eq_left h)
+
+parts : (P D n : ℕ) → 0 < D → P * 1 ≡ n * D → (P % D ≡ 0) × (P / D ≡ n)
+parts P D n positive crossed =
+    let same : P ≡ n * D = omega only crossed in
+    (ap (λ z. z % D) same ∙ mul-mod_left n D, ap (λ z. z / D) same ∙ mul-div_cancel n positive)
+
+flat : (P D n : ℕ) (s : Bool) (m : ℕ)
+    → n ≤ 2 ^ 31 → s ≡ false → P % D ≡ 0 → P / D ≡ n
+    → T (eqb (P % D) 0 && leb (P / D) 9007199254740992 && not (s && eqb m 0))
+      × (cond s (neg_ℤ (pos (min (P / D) 18446744073709551616))) (pos (min (P / D) 18446744073709551615)) ≡ pos n)
+flat P D n s m few sign rest quot =
+    let small : leb n 9007199254740992 ≡ true = grind only few in
+    let first : (eqb (P % D) 0 && leb (P / D) 9007199254740992 && not (s && eqb m 0)) ≡ true =
+      rw (sign, rest, quot, small) refl in
+    (T_of_true _ first, rw (sign, quot) (min_small n _ (omega only few)))
+
+from_value : (w : Float) (n : ℕ) → n ≤ 2 ^ 31 → HasValue w false n 1
+    → T (whole binary64 w) × (to_signed 64 w ≡ pos n)
+from_value (fin s m e) n few (sign, crossed) =
+    let (rest, quot) = parts (m * up e) (down e) n (down_pos e) crossed in
+    flat (m * up e) (down e) n s m few sign rest quot
+from_value (inf _) _ _ never = absurd never
+from_value (nan _ _ _) _ _ never = absurd never
+
+same_float : (w r : Float) (n : ℕ) → canonicalize w ≡ r → HasValue r false n 1 → HasValue w false n 1
+same_float (fin s m e) r n is h = subst (λ z. HasValue z false n 1) (sym is) h
+same_float (inf s) r n is h = subst (λ z. HasValue z false n 1) (sym is) h
+same_float (nan _ _ _) r n is h = absurd (subst (λ z. HasValue z false n 1) (sym is) h)
+
+unsigned : (z : Float) → is_sign_negative (with_sign false z) ≡ false
+unsigned (fin _ _ _) = refl
+unsigned (inf _) = refl
+unsigned (nan _ _ _) = refl
+
+round_sign : (a c : ℕ) → is_sign_negative (round binary64 false a c) ≡ false
+round_sign a c =
+    subst (λ z. is_sign_negative z ≡ false) (with_sign-round false binary64 false a c)
+      (unsigned (round binary64 false a c))
+
+quotient_sign : (x : Float) → InDomain x → is_sign_negative (div binary64 x delta) ≡ false
+quotient_sign (fin false m e) dom = round_sign (m * up e * 288230376151711744) (5764607523034235 * down e)
+quotient_sign (fin true m e) dom = absurd (grind_qf only dom)
+quotient_sign (inf _) dom = absurd (grind_qf only dom)
+quotient_sign (nan _ _ _) dom = absurd (grind_qf only dom)
+
+index_few : (P D k : ℕ) → 0 < D → Q.◌≤◌ (abs (P // D)) (nat k) → P / D ≤ k
+index_few P D k positive h =
+    let size : Q.◌≤◌ (P // D) (nat k) = QL.≤_trans _ _ _ (≤-abs ℚ_algebra (P // D)) h in
+    let scaled = mul_mono ℚ_algebra _ _ (nat D) (QL.nat_mono 0 D omega) size in
+    let whole_side : P ≤ k * D =
+      QL.nat_reflects _ _ (subst₂ Q.◌≤◌ (QL.//-mul P D positive) (sym (QL.nat-mul k D)) scaled) in
+    div-le_of_le-mul D (omega only whole_side)
+
+at_quotient : (q w : Float)
+    → Small 31 q
+    → is_sign_negative q ≡ false
+    → canonicalize w ≡ to_whole toward_zero binary64 q
+    → Index w q
+unfolding val
+at_quotient (fin false m e) w small _ is =
+    let n = m * up e / down e in
+    let few : n ≤ 2 ^ 31 = index_few (m * up e) (down e) (2 ^ 31) (down_pos e) small.1 in
+    let made : HasValue w false n 1 =
+      same_float w _ n is (round_whole binary64 false n (omega only few)) in
+    let (p, v) = from_value w n few made in
+    record { n = n; few = few; is_whole = p; cast = v; spec = min_small n _ (omega only few) }
+at_quotient (fin true _ _) _ _ sign _ = absurd (grind_qf only sign)
+at_quotient (inf _) _ small _ _ = absurd small.0.0
+at_quotient (nan _ _ _) _ small _ _ = absurd small.0.0
+
+pub index_of : (x w : Float)
+    → T (fits binary64 x)
+    → InDomain x
+    → canonicalize w ≡ to_whole toward_zero binary64 (div binary64 x delta)
+    → Index w (div binary64 x delta)
+index_of x w fit dom =
+    at_quotient (div binary64 x delta) w
+      (div_small 25 6 x delta omega (ratio_small x fit dom) delta_small.0 delta_apart)
+      (quotient_sign x dom)

@@ -18,14 +18,15 @@ from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Path use ◌≡◌
 
+-- Constants are given by their bits, as the compiled code holds them.
 abbrev pub fzero : Float
-fzero = fin false 0 (pos 0)
+fzero = of_bits binary64 0x0
 
 abbrev pub one : Float
-one = fin false 1 (pos 0)
+one = of_bits binary64 0x3ff0000000000000
 
 abbrev pub two : Float
-two = fin false 1 (pos 1)
+two = of_bits binary64 0x4000000000000000
 
 -- The circular and egg tables from xsect.dat.
 
@@ -306,7 +307,7 @@ s_egg =
 
 -- `delta = 1.0 / ((double)nItems - 1)`, where every circular table has nItems = 51.
 abbrev pub delta : Float
-delta = div binary64 one (sub binary64 (of_int binary64 (pos 51)) one)
+delta = div binary64 one (sub binary64 (of_bits binary64 0x4049800000000000) one)
 
 abbrev pub at : List Float → ℕ → Float
 at t i = get_or t i fzero
@@ -375,7 +376,7 @@ abbrev pub point97 : Float
 point97 = of_bits binary64 0x3fef0a3d70a3d70a
 
 abbrev pub negzero : Float
-negzero = fin true 0 (pos 0)
+negzero = of_bits binary64 0x8000000000000000
 
 -- `xsect_getAofY` and `xsect_getWofY`, CIRCULAR.
 abbrev pub circ_area : (y_full a_full y : Float) → Float
@@ -420,7 +421,7 @@ enum_from y_full a_full w_max q dy (negsuc k) = fzero
 
 abbrev pub ycrit_enum : (y_full a_full w_max q y0 : Float) → Float
 ycrit_enum y_full a_full w_max q y0 =
-  let dy : Float = div binary64 y_full (of_int binary64 (pos 25)) in
+  let dy : Float = div binary64 y_full (of_bits binary64 0x4039000000000000) in
   enum_from y_full a_full w_max q dy (to_signed 64 (div binary64 y0 dy))
 
 -- EPA's cap, `if (y >= xsect->yFull) y = 0.97 * xsect->yFull;`, which a NaN passes.

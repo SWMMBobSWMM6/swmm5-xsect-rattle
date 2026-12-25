@@ -16,10 +16,35 @@ This is step 1 of putting SWMM5 under Rattle: the table `lookup()` in `src/solve
 | `tabular_getdSdA()` on S_Egg: the spec gives EPA's bits on 126 cases (six egg sizes, 0.5 to 10 ft), and the guarded spec gives the CRASH-07 patched bits on 168 (adding NaN, ±inf, negatives, -0.0, 10³⁰⁰) | **Checked by AnTT** |
 | Critical depth of a circular conduit (`xsect_getYcrit` → `getYcritEnum` → `getQcritical`, with `sqrt` and the A_Circ and W_Circ lookups): EPA's bits on 156 cases (six diameters, flows from 10⁻¹² to 10 times the full-pipe critical flow, zero, negative, +inf), and the guarded version's on 168 (adding NaN flows). The first estimate `1.01·(q²/g/yFull)^¼` is an input, because C's `pow()` is not correctly rounded | **Checked by AnTT** |
 | EPA's critical-depth cap lets a NaN estimate through to the cast; CRASH-07's cap does not | **Checked by AnTT** |
-| `rattle/src/lib.rt`: the Rattle port (10 functions) with `requires`/`ensures` contracts | **Written, not yet compiled.** The Rattle compiler needs a 4 to 6 hour bootstrap on 12 cores and 32 GiB; this session had 2 cores and 7 GiB |
-| `rattle/proofs/`: the program-level proofs (no NaN, the cast fits, the code computes the spec) | **Not done.** Only the default tactic is set; the float goals are listed in `proofs/Lib.antt`, and `proofs/Invariants.antt` drafts the two loop invariants of `ycrit_enum` as comments |
+| `rattle/`: `lookup` and `lookup_guarded` ported to Rattle. No float step makes a NaN, the `usize` cast is defined, every table index is in bounds, and the result equals the spec | **Proved by Rattle**, in a full build of the crate |
+| `draft/`: the other eight functions (area and width from depth, both slope routines, the critical-depth chain) | **Not proved.** They compile with their contracts in a trial run, which gives no verdict, and seven of them have 67 open goals |
 
-So the spec is pinned to EPA's real behaviour. The port has not yet been proved to meet that spec.
+So the spec is pinned to EPA's real behaviour on the test cases, and the port of the lookup is proved to compute that spec.
+
+What this does not show:
+
+- The proof is about the Rattle port, not EPA's C. The link between the spec and the C is the test cases, not a proof.
+- `lookup` is proved for a positive `x` up to 2^25 (+0 included). `lookup_guarded` is proved for every double.
+- Both need a table whose entries are numbers no larger than 2 in size, which the three circular tables are.
+- Rattle is a research preview. The compiler was built from source here, and its own bootstrap says that no theorem covers that binary.
+
+## How the proof works
+
+`rattle/proofs/Small.antt` has one idea: `Small k x` says that the double `x` is finite and no larger than 2^k in size. Sums, differences, products and quotients keep such a bound, so a chain of them never overflows and never makes a NaN.
+
+| File | What it proves |
+|---|---|
+| `Small.antt` | the bound, and how each operation keeps it |
+| `Pieces.antt` | the bounds on what goes in: the depth ratio, the table entries, `delta` and the constants |
+| `Steps.antt` | the bound after each step of `lookup`, in the code's own order |
+| `Index.antt` | `(x / delta).trunc() as usize` is defined, and gives the spec's index. This is the cast that CRASH-07 is about |
+| `Value.antt` | the branches of the code give the spec's value |
+| `Lib.antt` | the answers to Rattle's goals, from the files above |
+
+Two mutation tests on the trial run, each rejected:
+
+- `if !(x > 0.0)` in `lookup_guarded` changed to `if x <= 0.0`, which a NaN passes: the call to `lookup` no longer meets its `domain` clause, and that is the one goal left open.
+- The `domain` clause taken off `lookup`, which leaves it as EPA wrote it: the proofs that use the clause no longer check, and `x / delta` can no longer be shown not to be a NaN.
 
 ## The fault: EPA's `lookup()` has no guard on its index (CRASH-07)
 
@@ -77,7 +102,7 @@ CRASH-07 finds the same cast in two more places in 5.2.4's `xsect.c`.
     i1 = (int)(y0 / dy);
 ```
 
-`c/xsect_part2.c` copies both routines and their callees verbatim from 5.2.4 (the area and width lookups cut to the circular case, and the `pow()` estimate passed in), stock and with `-DCRASH07`. The spec and the Rattle port follow them line by line, including both search loops of `getYcritEnum()`; the spec writes each loop as a function of how many passes are left.
+`c/xsect_part2.c` copies both routines and their callees verbatim from 5.2.4 (the area and width lookups cut to the circular case, and the `pow()` estimate passed in), stock and with `-DCRASH07`. The spec and the draft port follow them line by line, including both search loops of `getYcritEnum()`; the spec writes each loop as a function of how many passes are left.
 
 One result needs saying plainly. Swapping CRASH-07's NaN-safe cap for EPA's cap in the guarded critical-depth spec still matches every case, because in the spec a NaN estimate gives the same answer, depth 0, either way: AnTT's `to_signed` is a total function, while in C the cast is undefined behaviour. So for this routine bit agreement cannot show why the guard matters. What does is the Rattle cast obligation, and `Domain.antt` proves the two facts it rests on: EPA's cap returns a NaN for a NaN estimate, and CRASH-07's returns 0.97·yFull.
 
@@ -93,7 +118,7 @@ One result needs saying plainly. Swapping CRASH-07's NaN-safe cap for EPA's cap 
 
    The spec is EPA's arithmetic exactly, not a close approximation.
 
-Checking takes about 2 seconds. AnTT's slow kernel, which Anthropic verified via Aeneas, rechecks all 5,621 items in under a second. Both trust AnTT's native big-number extension (`nat`) for 961 answers.
+Checking takes about 5 seconds: 81 declarations, none rejected. AnTT's slow kernel, which Anthropic verified via Aeneas, then rechecks everything and passes. Both trust AnTT's native big-number extension (`nat`).
 
 ## Reproduce
 
@@ -126,9 +151,29 @@ bash ~/rattle-work/swmm5-xsect-rattle/tools/build_rattle_wsl.sh
 
 `tools/build_rattle_wsl.sh` installs the packages, rustup and bazelisk, clones Rattle beside this repo, and runs `./bootstrap.sh`, logging to `~/rattle-work/bootstrap.log`.
 
-## Finishing step 1 (needs the Rattle compiler)
+On 24 December 2026 this took 2 hours 21 minutes on an i9-13900HX laptop with 32 GB, using these settings, and ended with "Stages 4 and 5 are equal."
 
-On a machine with 12 cores and 32 GiB: `cd rattle/rattle && ./bootstrap.sh`, put this crate in a Bazel module that names `@rattle` (see `rattle/tests/outside`), then `bazel run //rattle:swmm_xsect.dev`. Expected open goals: the cast, the NaN goal for each float operation, and `value`. Follow the pattern of `rattle/tests/programs/quadratic/roots/proofs/NoNan.antt`. After that come monotonicity over floats (the float version of the SwmmXsect Lean theorems) and the area↔depth round trip.
+## Building the proved crate
+
+With the compiler built, make a small Bazel module beside the two clones and build the crate in it:
+
+```sh
+cd ~/rattle-work && mkdir -p swmm-check && cd swmm-check
+cp ../rattle/rattle/tests/outside/.bazelversion .
+cat > MODULE.bazel <<'EOM'
+bazel_dep(name = "rattle")
+local_path_override(module_name = "rattle", path = "../rattle/rattle")
+EOM
+touch BUILD.bazel && cp -r ../swmm5-xsect-rattle/rattle rattle
+bazel run //rattle:swmm_xsect.dev    # the trial: seconds, lists open goals, no verdict
+bazel build //rattle:swmm_xsect      # the verdict: checks every proof
+```
+
+The first build also checks Rattle's own library, and took under 3 minutes on that laptop.
+
+## What is next
+
+The other eight functions in `draft/`. The bounds in `Small.antt` should carry over to much of them; the two search loops of `getYcritEnum()` also need invariants. After that come monotonicity over floats (the float version of the SwmmXsect Lean theorems) and the area↔depth round trip.
 
 ## Layout
 
@@ -136,8 +181,10 @@ On a machine with 12 cores and 32 GiB: `cd rattle/rattle && ./bootstrap.sh`, put
 c/            EPA's lookup() verbatim, the CRASH-07 patched copy, tabular_getdSdA() and the critical-
               depth routines (xsect_part2.c), the tables, the two case generators, the four case
               files, crash_demo.c
-tools/        make_agreement.py: writes spec-check/src/Agreement.antt and Agreement2.antt from the case files
-rattle/       the Rattle crate: src/lib.rt, specs/Lib.antt, proofs/Lib.antt, BUILD.bazel
+tools/        make_agreement.py: writes spec-check/src/Agreement.antt and Agreement2.antt from the case files;
+              build_rattle_wsl.sh: builds the Rattle compiler in WSL2
+rattle/       the proved Rattle crate: src/lib.rt, specs/Lib.antt, proofs/, BUILD.bazel
+draft/        the whole port, with the eight functions that are not proved yet
 spec-check/   AnTT project: Spec (link to rattle/specs/Lib.antt), Agreement, Agreement2, Domain
 check.sh      rebuilds the cases and runs both AnTT checks
 ```
@@ -146,4 +193,4 @@ check.sh      rebuilds the cases and runs both AnTT checks
 
 This project is under the MIT License (see `LICENSE`). The fault and its fix are CRASH-07 of Caleb Buahin's [HydroCouple/swmm-code-review](https://github.com/HydroCouple/swmm-code-review); the two guard lines in `c/lookup_crash07.c` come from its `CRASH-07_swmm530.patch` (© 2026 HydroCouple Developers, Apache-2.0). EPA SWMM 5.2.4 source, copied in `c/lookup_epa.c` and `c/tables.h`, is public domain (US EPA). Rattle and AnTT are © 2026 Anthropic PBC, Apache-2.0; this project builds against them and copies none of their code.
 
-AI use: Claude (Anthropic, Opus 5.5) did most of this work at Robert Dickinson's direction. It read the Rattle and AnTT documentation, wrote the Rattle port, the AnTT spec and theorems, and the C harness, built AnTT, ran the checks and mutation tests, and wrote this README. An earlier version of this README misstated the case count (852 per table instead of 284) and presented the fault as new; both were corrected once the AI checked the counts and found CRASH-07. Robert Dickinson chose the target (step 1, the circular cross-section kernel) and the direction. Every "checked" claim above comes from a run of the tools, not from the AI's judgement. Bob is responsible for what is published.
+AI use: Claude (Anthropic, Opus 5.5 and, for the Rattle proofs, Opus 5.6) did most of this work at Robert Dickinson's direction. It read the Rattle and AnTT documentation, wrote the Rattle port and its proofs, the AnTT spec and theorems, and the C harness, built AnTT, ran the checks and mutation tests, and wrote this README. An earlier version of this README misstated the case count (852 per table instead of 284) and presented the fault as new; both were corrected once the AI checked the counts and found CRASH-07. Robert Dickinson chose the target (step 1, the circular cross-section kernel) and the direction, and built the Rattle compiler and ran the proofs on his own PC. Every "checked" claim above comes from a run of the tools, not from the AI's judgement. Bob is responsible for what is published.

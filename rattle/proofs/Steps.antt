@@ -1,0 +1,77 @@
+-- The bound after each float operation of `lookup`, in the order in which the code does them.
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.swmm_xsect.crate.proofs.Pieces use
+    delta_apart, delta_small, one_small, square_apart, two_apart, two_good
+from Rattle.swmm_xsect.crate.proofs.Small use
+    Small, add_small, div_small, int_small, mul_small, sub_small, widen
+from Rattle.swmm_xsect.specs use delta, one, two
+from RattleFloats.Ieee use Float, add, binary64, div, mul, of_int, sub
+from RattleIntegers.Integer use pos
+
+abbrev pub start : ℕ → Float
+start i = mul binary64 (of_int binary64 (pos i)) delta
+
+abbrev pub end : ℕ → Float
+end i = mul binary64 (add binary64 (of_int binary64 (pos i)) one) delta
+
+abbrev pub line : (x a b : Float) → ℕ → Float
+line x a b i =
+    add binary64 a (div binary64 (mul binary64 (sub binary64 x (start i)) (sub binary64 b a)) delta)
+
+abbrev pub bend : (x a b c : Float) → ℕ → Float
+bend x a b c i =
+    mul binary64
+      (div binary64 (mul binary64 (sub binary64 x (start i)) (sub binary64 x (end i))) (mul binary64 delta delta))
+      (add binary64 (sub binary64 (div binary64 a two) b) (div binary64 c two))
+
+mod _ (x : Float) (X : Small 25 x) (i : ℕ) (few : i < 50) where
+  pub whole : Small 6 (of_int binary64 (pos i))
+  whole = int_small i 6 omega omega
+
+  pub from_start : Small 26 (sub binary64 x (start i))
+  from_start = sub_small 25 _ _ omega X (widen 6 25 _ omega (mul_small 6 0 _ _ omega whole delta_small))
+
+  pub from_end : Small 26 (sub binary64 x (end i))
+  from_end =
+      sub_small 25 _ _ omega X (
+        widen 7 25 _ omega (
+          mul_small 7 0 _ _ omega (add_small 6 _ _ omega whole (widen 0 6 _ omega one_small)) delta_small))
+
+  pub square : Small 52 (mul binary64 (sub binary64 x (start i)) (sub binary64 x (end i)))
+  square = mul_small 26 26 _ _ omega from_start from_end
+
+  pub part : Small 64
+      (div binary64 (mul binary64 (sub binary64 x (start i)) (sub binary64 x (end i))) (mul binary64 delta delta))
+  part = div_small 52 12 _ _ omega square (mul_small 0 0 _ _ omega delta_small delta_small).0 square_apart
+
+  mod _ (a b : Float) (A : Small 1 a) (B : Small 1 b) where
+    pub rise : Small 2 (sub binary64 b a)
+    rise = sub_small 1 _ _ omega B A
+
+    pub area : Small 28 (mul binary64 (sub binary64 x (start i)) (sub binary64 b a))
+    area = mul_small 26 2 _ _ omega from_start rise
+
+    pub slope : Small 34 (div binary64 (mul binary64 (sub binary64 x (start i)) (sub binary64 b a)) delta)
+    slope = div_small 28 6 _ _ omega area delta_small.0 delta_apart
+
+    pub straight : Small 35 (line x a b i)
+    straight = add_small 34 _ _ omega (widen 1 34 _ omega A) slope
+
+    pub half : Small 1 (div binary64 a two)
+    half = div_small 1 0 _ _ omega A two_good two_apart
+
+    pub less : Small 2 (sub binary64 (div binary64 a two) b)
+    less = sub_small 1 _ _ omega half B
+
+    mod _ (c : Float) (C : Small 1 c) where
+      pub half_last : Small 1 (div binary64 c two)
+      half_last = div_small 1 0 _ _ omega C two_good two_apart
+
+      pub second : Small 3 (add binary64 (sub binary64 (div binary64 a two) b) (div binary64 c two))
+      second = add_small 2 _ _ omega less (widen 1 2 _ omega half_last)
+
+      pub bent : Small 67 (bend x a b c i)
+      bent = mul_small 64 3 _ _ omega part second
+
+      pub curve : Small 68 (add binary64 (line x a b i) (bend x a b c i))
+      curve = add_small 67 _ _ omega (widen 35 67 _ omega straight) bent
