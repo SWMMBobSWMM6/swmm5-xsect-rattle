@@ -2,10 +2,10 @@
 -- whole number and the constants, each with a power of 2 that bounds it.
 from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌, ◌<◌, ◌^◌
 from Rattle.swmm_xsect.crate.proofs.Small use
-    Apart, Small, add_small, div_small, int_small, mul_small, small_of_le, sub_small, widen
-from Rattle.swmm_xsect.specs use InDomain, ModerateTable, bounded, delta, fzero, in_domain, limit, one, two
-from RattleFloats.Ieee use Float, add, binary64, div, fin, fits, inf, is_nan, le, mul, nan, of_int, sub, with_sign
-from RattleFloats.Proofs.Bounds use T_of_true
+    Apart, Small, add_small, div_small, int_small, le_of_small, mul_small, small_of_le, sub_small, widen
+from Rattle.swmm_xsect.specs use InDomain, Moderate, ModerateTable, bounded, delta, fzero, in_domain, limit, one, two
+from RattleFloats.Ieee use Float, add, binary64, div, fin, fits, inf, is_nan, le, lt, mul, nan, of_int, sub, with_sign
+from RattleFloats.Proofs.Bounds use T_of_true, true_of_T
 from RattleFloats.Proofs.ErrorFree use Good
 from RattleFloats.Proofs.FloatOps use le_iff
 from RattleFloats.Solve.Rat use atom, follows, lin
@@ -77,3 +77,35 @@ unfolding val
 two_apart =
     let h : Q.◌≤◌ 𝟙 (val two) = (le_iff one two tt tt).0 tt in
     lin h (reify atom) unfold follows in tt
+
+pub zero_small : Small 68 fzero
+unfolding val fits
+zero_small = widen 0 68 fzero omega (small_of_le 0 fzero one tt tt tt refl tt)
+
+pub moderate : (v : Float) → Small 68 v → Moderate v
+unfolding val
+moderate v V = true_of_T _ (le_of_small 68 v (fin false 1 (pos 68)) V tt refl)
+
+pub size_small : (k : ℕ) (v b : Float)
+    → T (fits binary64 v) → IsFinite b → val b ≡ nat (2 ^ k) → le (with_sign false v) b ≡ true
+    → Small k v
+size_small k (fin s m e) b fit B is h = small_of_le k (fin s m e) b tt fit B is (T_of_true _ h)
+size_small _ (inf _) (fin _ _ _) _ _ _ h = absurd (grind_qf only h)
+size_small _ (inf _) (inf _) _ B _ _ = absurd B
+size_small _ (inf _) (nan _ _ _) _ B _ _ = absurd B
+size_small _ (nan _ _ _) _ _ _ _ h = absurd (grind_qf only h)
+
+pub small_of_moderate : (v : Float) → T (fits binary64 v) → Moderate v → Small 68 v
+unfolding val
+small_of_moderate v fit h = size_small 68 v (fin false 1 (pos 68)) fit tt refl h
+
+pub small_500 : (v : Float)
+    → T (fits binary64 v) → le (with_sign false v) (fin false 1 (pos 500)) ≡ true → Small 500 v
+unfolding val
+small_500 v fit h = size_small 500 v (fin false 1 (pos 500)) fit tt refl h
+
+pub positive_finite : (y : Float) → le y limit ≡ true → lt fzero y ≡ true → IsFinite y
+positive_finite (fin _ _ _) _ _ = tt
+positive_finite (inf false) h _ = absurd (grind_qf only h)
+positive_finite (inf true) _ h = absurd (grind_qf only h)
+positive_finite (nan _ _ _) h _ = absurd (grind_qf only h)

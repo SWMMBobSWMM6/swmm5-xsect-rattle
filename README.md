@@ -16,16 +16,21 @@ This is step 1 of putting SWMM5 under Rattle: the table `lookup()` in `src/solve
 | `tabular_getdSdA()` on S_Egg: the spec gives EPA's bits on 126 cases (six egg sizes, 0.5 to 10 ft), and the guarded spec gives the CRASH-07 patched bits on 168 (adding NaN, ±inf, negatives, -0.0, 10³⁰⁰) | **Checked by AnTT** |
 | Critical depth of a circular conduit (`xsect_getYcrit` → `getYcritEnum` → `getQcritical`, with `sqrt` and the A_Circ and W_Circ lookups): EPA's bits on 156 cases (six diameters, flows from 10⁻¹² to 10 times the full-pipe critical flow, zero, negative, +inf), and the guarded version's on 168 (adding NaN flows). The first estimate `1.01·(q²/g/yFull)^¼` is an input, because C's `pow()` is not correctly rounded | **Checked by AnTT** |
 | EPA's critical-depth cap lets a NaN estimate through to the cast; CRASH-07's cap does not | **Checked by AnTT** |
-| `rattle/`: `lookup` and `lookup_guarded` ported to Rattle. No float step makes a NaN, the `usize` cast is defined, every table index is in bounds, and the result equals the spec | **Proved by Rattle**, in a full build of the crate |
-| `draft/`: the other eight functions (area and width from depth, both slope routines, the critical-depth chain) | **Not proved.** They compile with their contracts in a trial run, which gives no verdict, and seven of them have 67 open goals |
+| `rattle/`: six functions ported to Rattle: `lookup`, `lookup_guarded`, `circ_area_of_depth`, `circ_width`, `tabular_dsda` and `tabular_dsda_guarded`. No float step makes a NaN, the `usize` casts are defined, every table index is in bounds, and each result equals its spec | **Proved by Rattle**, in a full build of the crate |
+| `draft/`: the critical-depth chain, four functions | **Not proved.** They compile with their contracts in a trial run, which gives no verdict, and have 51 open goals. Their contracts are probably too loose: see `draft/README.md` |
 
-So the spec is pinned to EPA's real behaviour on the test cases, and the port of the lookup is proved to compute that spec.
+So the spec is pinned to EPA's real behaviour on the test cases, and the port of these six functions is proved to compute that spec.
 
 What this does not show:
 
 - The proof is about the Rattle port, not EPA's C. The link between the spec and the C is the test cases, not a proof.
-- `lookup` is proved for a positive `x` up to 2^25 (+0 included). `lookup_guarded` is proved for every double.
-- Both need a table whose entries are numbers no larger than 2 in size, which the three circular tables are.
+- Each function is proved for the inputs its contract allows:
+  - `lookup`: a positive `x` up to 2^25 (+0 included). `lookup_guarded`: every double.
+  - `circ_area_of_depth`: a depth that is a number and, when positive, has y / yFull in `lookup`'s range; yFull > 0; aFull no larger than 2^500 in size.
+  - `circ_width`: y / yFull in `lookup`'s range, 0 < yFull ≤ 2^25 and 0 < wMax ≤ 2^60.
+  - `tabular_dsda`: a / aFull in `lookup`'s range, 0 < aFull ≤ 2^25 and sFull no larger than 2^500 in size. `tabular_dsda_guarded`: the same shape, and every double for `a`.
+- The functions that take a table need its entries to be numbers no larger than 2 in size, which the circular tables and S_Egg are.
+- "Not a NaN" is not always "finite": a slope over a tiny enough aFull can still be infinite.
 - Rattle is a research preview. The compiler was built from source here, and its own bootstrap says that no theorem covers that binary.
 
 ## How the proof works
@@ -39,12 +44,17 @@ What this does not show:
 | `Steps.antt` | the bound after each step of `lookup`, in the code's own order |
 | `Index.antt` | `(x / delta).trunc() as usize` is defined, and gives the spec's index. This is the cast that CRASH-07 is about |
 | `Value.antt` | the branches of the code give the spec's value |
+| `Slope.antt` | both slope routines: the bounds, the clamp on the last segment, and that the guards leave `a / aFull` in range |
 | `Lib.antt` | the answers to Rattle's goals, from the files above |
 
-Two mutation tests on the trial run, each rejected:
+`lookup` also promises that its result is finite (`size`, at most 2^68). The area needs that, since infinity times a zero aFull would be a NaN.
+
+Four mutation tests on the trial run, each rejected:
 
 - `if !(x > 0.0)` in `lookup_guarded` changed to `if x <= 0.0`, which a NaN passes: the call to `lookup` no longer meets its `domain` clause, and that is the one goal left open.
 - The `domain` clause taken off `lookup`, which leaves it as EPA wrote it: the proofs that use the clause no longer check, and `x / delta` can no longer be shown not to be a NaN.
+- `if !(alpha > 0.0)` in `tabular_dsda_guarded` changed to `if alpha <= 0.0`, which a NaN passes: `a / a_full` can no longer be shown not to be a NaN.
+- The clamp `i = 51 - 2` in `tabular_dsda` changed to `i = 51 - 1`: `table[i + 1]` is no longer in bounds.
 
 ## The fault: EPA's `lookup()` has no guard on its index (CRASH-07)
 
@@ -118,7 +128,7 @@ One result needs saying plainly. Swapping CRASH-07's NaN-safe cap for EPA's cap 
 
    The spec is EPA's arithmetic exactly, not a close approximation.
 
-Checking takes about 5 seconds: 81 declarations, none rejected. AnTT's slow kernel, which Anthropic verified via Aeneas, then rechecks everything and passes. Both trust AnTT's native big-number extension (`nat`).
+Checking takes about 5 seconds: 82 declarations, none rejected. AnTT's slow kernel, which Anthropic verified via Aeneas, then rechecks everything and passes. Both trust AnTT's native big-number extension (`nat`).
 
 ## Reproduce
 
@@ -173,7 +183,7 @@ The first build also checks Rattle's own library, and took under 3 minutes on th
 
 ## What is next
 
-The other eight functions in `draft/`. The bounds in `Small.antt` should carry over to much of them; the two search loops of `getYcritEnum()` also need invariants. After that come monotonicity over floats (the float version of the SwmmXsect Lean theorems) and the area↔depth round trip.
+The critical-depth chain in `draft/`: tighter contracts first, then invariants for the two search loops of `getYcritEnum()`. After that come monotonicity over floats (the float version of the SwmmXsect Lean theorems) and the area↔depth round trip.
 
 ## Layout
 
@@ -184,7 +194,7 @@ c/            EPA's lookup() verbatim, the CRASH-07 patched copy, tabular_getdSd
 tools/        make_agreement.py: writes spec-check/src/Agreement.antt and Agreement2.antt from the case files;
               build_rattle_wsl.sh: builds the Rattle compiler in WSL2
 rattle/       the proved Rattle crate: src/lib.rt, specs/Lib.antt, proofs/, BUILD.bazel
-draft/        the whole port, with the eight functions that are not proved yet
+draft/        the whole port, with the four functions that are not proved yet
 spec-check/   AnTT project: Spec (link to rattle/specs/Lib.antt), Agreement, Agreement2, Domain
 check.sh      rebuilds the cases and runs both AnTT checks
 ```

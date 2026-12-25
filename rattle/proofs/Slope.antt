@@ -1,0 +1,89 @@
+-- `tabular_getdSdA()`: the bound after each step, and why the port gives the spec's slope.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.swmm_xsect.crate.proofs.Pieces use delta_apart, delta_small
+from Rattle.swmm_xsect.crate.proofs.Small use Small, div_small, mul_small, quotient_number, sub_small
+from Rattle.swmm_xsect.crate.proofs.Value use entry_at
+from Rattle.swmm_xsect.specs use InDomain, at, delta, dsda_at, dsda_from, fzero, one, tabular_dsda_guarded
+from RattleFloats.Ieee use Float, binary64, canonicalize, div, fin, inf, is_nan, lt, mul, nan, sub, to_signed
+from RattleFloats.Value use IsFinite
+from RattleGenerated.Prelude use Some
+from RattleIntegers.Integer use pos
+from native.Bool use leb
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub rate : (a b : Float) → Float
+rate a b = div binary64 (sub binary64 b a) delta
+
+mod _ (a b : Float) (A : Small 1 a) (B : Small 1 b) where
+  pub rise : Small 2 (sub binary64 b a)
+  rise = sub_small 1 _ _ omega B A
+
+  pub steep : Small 8 (rate a b)
+  steep = div_small 2 6 _ _ omega rise delta_small.0 delta_apart
+
+  mod _ (s_full a_full : Float) (S : Small 500 s_full) (F : IsFinite a_full) (above : lt fzero a_full ≡ true) where
+    pub scaled : Small 508 (mul binary64 (rate a b) s_full)
+    scaled = mul_small 8 500 _ _ omega steep S
+
+    pub slope_number : is_nan (div binary64 (mul binary64 (rate a b) s_full) a_full) ≡ false
+    slope_number = quotient_number _ _ scaled.0.0 F above
+
+pub clamp_high : (n : ℕ) → 50 ≤ n → 49 ≡ cond (leb 50 n) 49 n
+clamp_high n h =
+    let test : leb 50 n ≡ true = grind only h in
+    rw test refl
+
+pub clamp_low : (n : ℕ) → n < 50 → n ≡ cond (leb 50 n) 49 n
+clamp_low n h =
+    let test : leb 50 n ≡ false = grind only h in
+    rw test refl
+
+abbrev pub body : List Float → (a_full s_full : Float) → ℕ → Float
+body t a_full s_full k =
+    div binary64 (mul binary64 (rate (at t k) (at t (k + 1))) s_full) a_full
+
+pub slope_value : (t : List Float) (a_full s_full a b : Float) (n j : ℕ)
+    → j ≡ cond (leb 50 n) 49 n
+    → get_elem? t j ≡ Some a
+    → get_elem? t (j + 1) ≡ Some b
+    → div binary64 (mul binary64 (rate a b) s_full) a_full ≡ dsda_at t a_full s_full n
+slope_value t a_full s_full a b n j same ea eb =
+    let first : div binary64 (mul binary64 (rate a b) s_full) a_full ≡ body t a_full s_full j =
+      rw (entry_at t j a ea, entry_at t (j + 1) b eb) refl in
+    first ∙ ap (body t a_full s_full) same
+
+pub div_canonical : (x y : Float)
+    → div binary64 (canonicalize x) (canonicalize y) ≡ div binary64 x y
+div_canonical (nan _ _ _) _ = refl
+div_canonical (inf _) (nan _ _ _) = refl
+div_canonical (inf _) (inf _) = refl
+div_canonical (inf _) (fin _ _ _) = refl
+div_canonical (fin _ _ _) (nan _ _ _) = refl
+div_canonical (fin _ _ _) (inf _) = refl
+div_canonical (fin _ _ _) (fin _ _ _) = refl
+
+-- Past CRASH-07's guards a ratio is in the domain.
+pub between : (q : Float) → lt fzero q ≡ true → lt one q ≡ false → InDomain q
+between q above below = grind
+
+pub first_segment : (t : List Float) (a_full s_full a : Float)
+    → lt fzero (div binary64 a a_full) ≡ false
+    → dsda_at t a_full s_full 0 ≡ tabular_dsda_guarded t a_full s_full a
+first_segment t a_full s_full a h = rw h refl
+
+pub last_segment : (t : List Float) (a_full s_full a : Float)
+    → lt fzero (div binary64 a a_full) ≡ true
+    → lt one (div binary64 a a_full) ≡ true
+    → dsda_at t a_full s_full 49 ≡ tabular_dsda_guarded t a_full s_full a
+last_segment t a_full s_full a h k = rw (h, k) refl
+
+pub inner_segment : (t : List Float) (a_full s_full a : Float) (n : ℕ)
+    → lt fzero (div binary64 a a_full) ≡ true
+    → lt one (div binary64 a a_full) ≡ false
+    → to_signed 64 (div binary64 (div binary64 a a_full) delta) ≡ pos n
+    → dsda_at t a_full s_full n ≡ tabular_dsda_guarded t a_full s_full a
+inner_segment t a_full s_full a n h k index =
+    rw (h, k) (sym (ap (dsda_from t a_full s_full) index))

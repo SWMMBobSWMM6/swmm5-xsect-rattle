@@ -6,22 +6,31 @@ pub mod Pieces
 pub mod Steps
 pub mod Index
 pub mod Value
+pub mod Slope
 
 from Rattle.swmm_xsect.crate.needs use
+    circ_area_of_depth-not_nan_mul-result-goal, circ_area_of_depth-returns-clause-not_nan-goal, tabular_dsda-not_nan_sub-dsda-goal, tabular_dsda-not_nan_div-dsda-goal, tabular_dsda-not_nan_mul-result-goal, tabular_dsda-not_nan_div-result-goal, tabular_dsda-returns-clause-not_nan-goal, tabular_dsda_guarded-not_nan_sub-dsda-goal, tabular_dsda_guarded-not_nan_div-dsda-goal, tabular_dsda_guarded-not_nan_mul-result-goal, tabular_dsda_guarded-not_nan_div-result-goal, tabular_dsda_guarded-returns-clause-not_nan-goal, tabular_dsda-cast-i-goal, tabular_dsda-returns-goal, tabular_dsda_guarded-cast-i-goal, tabular_dsda_guarded-returns-goal,
+    lookup-returns-clause-size-goal, lookup-returns-then-i-clause-size-goal,
     lookup-returns-goal, lookup-returns-clause-not_nan-goal, lookup-cast-i-goal, lookup-returns-then-i-goal, lookup_guarded-returns-then-x-gt-clause-not_nan-goal, lookup-returns-then-i-clause-not_nan-goal,
     lookup-not_nan_sub-y-2-goal, lookup-not_nan_mul-y-goal, lookup-not_nan_div-y-goal, lookup-not_nan_add-y-goal, lookup-not_nan_sub-y2-goal, lookup-not_nan_sub-y2-then-i-lt2-goal, lookup-not_nan_mul-y2-goal, lookup-not_nan_div-y2-goal, lookup-not_nan_div-y2-then-i-lt2-goal, lookup-not_nan_sub-y2-then-i-lt2-2-goal, lookup-not_nan_div-y2-then-i-lt2-2-goal, lookup-not_nan_add-y2-goal, lookup-not_nan_mul-y2-then-i-lt2-2-goal, lookup-not_nan_add-y2-then-i-lt2-goal
-from Rattle.swmm_xsect.crate.proofs.Pieces use element_small, ratio_small
-from Rattle.swmm_xsect.crate.proofs.Small use no_nan, number
+from Rattle.swmm_xsect.crate.proofs.Pieces use element_small, moderate, positive_finite, ratio_small, small_500, small_of_moderate, zero_small
+from Rattle.swmm_xsect.crate.proofs.Small use Small as Bound, mul_small, no_nan, number, widen
+use Rattle.swmm_xsect.crate.proofs.Slope as Slope
 use Rattle.swmm_xsect.crate.proofs.Steps as Steps
 from Rattle.swmm_xsect.crate.proofs.Index use index_of
 from Rattle.swmm_xsect.crate.proofs.Value use bent_up, in_table, middle, not_up, past_end, plain
 from Prim.Native.Nat use ◌<◌
 from RattleGenerated.Prelude use inl, inr
-from RattleIeee.Arithmetic use add, div, to_whole, toward_zero
+from native.Bool use leb
+from RattleIeee.Arithmetic use add, div, mul, to_whole, toward_zero
+from RattleFloats.Proofs.ErrorFree use div-fits
+from RattleFloats.Support.Numbers use T
 from RattleIeee.Compare use lt
+from RattleIeee.Convert use to_signed
+from RattleIntegers.Integer use pos
 from RattleIeee.Float use binary64, canonicalize, is_nan
-from Rattle.swmm_xsect.specs use fzero
-from std.Bool use cond, false, true
+from Rattle.swmm_xsect.specs use InDomain, delta, dsda_at, dsda_from, fzero, one, tabular_dsda, tabular_dsda_guarded
+from std.Bool use cond, false, not, true
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
 
@@ -199,3 +208,217 @@ lookup-returns-clause-not_nan known =
       | inl low ↦ subst (λ z. is_nan z ≡ false) (sym low.y-is) refl
       | inr fine ↦ subst (λ z. is_nan z ≡ false) (sym fine.y-is) mid
     ]
+
+pub lookup-returns-clause-size {𝓁} : lookup-returns-clause-size-goal {𝓁}
+lookup-returns-clause-size known =
+    let t = known.args.table.now in
+    let x = known.args.x in
+    let i = known.i.result in
+    let a = known.element-table.value in
+    let b = known.element-table-2.value in
+    let few : i < 50 = omega only known.if-i.is in
+    let ly : known.y.result ≡ Steps.line x a b i = known.y.is ∙ rw (known.x0.is, known.delta.is) refl in
+    let X = ratio_small x known.ranges.x.0 known.requires.domain in
+    let A = (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is) in
+    let B = (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is) in
+    let straight : Bound 68 known.y.result =
+      subst (Bound 68) (sym ly) (widen 35 68 _ omega (Steps.straight x X i few a b A B)) in
+    let mid : Bound 68 known.if-i-lt2.y = elim known.if-i-lt2.branch [
+      | inl way ↦
+          let c = way.element-table-3.value in
+          let l2 : way.y2.result ≡ add binary64 (Steps.line x a b i) (Steps.bend x a b c i) =
+            way.y2.is ∙ rw (known.y.is, known.x0.is, known.x1.is, known.delta.is) refl in
+          let curve : Bound 68 way.y2.result =
+            subst (Bound 68) (sym l2) (
+              (Steps.curve x X i few a b A B c
+                (element_small known.args.table.now known.requires.table_ok _ _ way.ranges-table-3.value.0 way.element-table-3.is))) in
+          subst (Bound 68) (sym way.y-is) (elim way.if-y2-gt0.branch [
+            | inl up ↦ subst (Bound 68) (sym up.y-is) curve
+            | inr down ↦ subst (Bound 68) (sym down.y-is) straight
+          ])
+      | inr way ↦ subst (Bound 68) (sym way.y-is) straight
+    ] in
+    let all : Bound 68 known.if-y-lt0.y = elim known.if-y-lt0.branch [
+      | inl low ↦ subst (Bound 68) (sym low.y-is) zero_small
+      | inr fine ↦ subst (Bound 68) (sym fine.y-is) mid
+    ] in
+    moderate _ all
+
+pub lookup-returns-then-i-clause-size {𝓁} : lookup-returns-then-i-clause-size-goal {𝓁}
+lookup-returns-then-i-clause-size known =
+    moderate _ (widen 1 68 _ omega
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is))
+
+-- ---- Area
+
+pub circ_area_of_depth-not_nan_mul-result {𝓁} : circ_area_of_depth-not_nan_mul-result-goal {𝓁}
+circ_area_of_depth-not_nan_mul-result known =
+    number 568 _ (mul_small 500 68 _ _ omega
+      (small_500 known.args.a_full known.ranges.a_full.0 known.requires.3)
+      (small_of_moderate known.lookup.result known.lookup.range.0 known.lookup.ensures.size))
+
+pub circ_area_of_depth-returns-clause-not_nan {𝓁} : circ_area_of_depth-returns-clause-not_nan-goal {𝓁}
+circ_area_of_depth-returns-clause-not_nan known =
+    no_nan 568 _ (mul_small 500 68 _ _ omega
+      (small_500 known.args.a_full known.ranges.a_full.0 known.requires.3)
+      (small_of_moderate known.lookup.result known.lookup.range.0 known.lookup.ensures.size))
+
+-- ---- Slope
+
+pub tabular_dsda-not_nan_sub-dsda {𝓁} : tabular_dsda-not_nan_sub-dsda-goal {𝓁}
+tabular_dsda-not_nan_sub-dsda known =
+    number 2 _ (Slope.rise known.element-table-2.value known.element-table.value
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is))
+
+pub tabular_dsda-not_nan_div-dsda {𝓁} : tabular_dsda-not_nan_div-dsda-goal {𝓁}
+tabular_dsda-not_nan_div-dsda known =
+    rw known.delta.is (number 8 _ (Slope.steep known.element-table-2.value known.element-table.value
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)))
+
+pub tabular_dsda-not_nan_mul-result {𝓁} : tabular_dsda-not_nan_mul-result-goal {𝓁}
+tabular_dsda-not_nan_mul-result known =
+    rw (known.dsda.is, known.delta.is) (number 508 _ (Slope.scaled known.element-table-2.value known.element-table.value
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+      known.args.s_full known.args.a_full (small_500 _ known.ranges.s_full.0 known.requires.args.0.2)
+      (positive_finite known.args.a_full known.requires.args.0.1 known.requires.args.0.0) known.requires.args.0.0))
+
+pub tabular_dsda-not_nan_div-result {𝓁} : tabular_dsda-not_nan_div-result-goal {𝓁}
+tabular_dsda-not_nan_div-result known =
+    rw (known.dsda.is, known.delta.is) (subst (λ b. T (not b)) (sym (Slope.slope_number known.element-table-2.value known.element-table.value
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+      known.args.s_full known.args.a_full (small_500 _ known.ranges.s_full.0 known.requires.args.0.2)
+      (positive_finite known.args.a_full known.requires.args.0.1 known.requires.args.0.0) known.requires.args.0.0)) tt)
+
+pub tabular_dsda-returns-clause-not_nan {𝓁} : tabular_dsda-returns-clause-not_nan-goal {𝓁}
+tabular_dsda-returns-clause-not_nan known =
+    rw (known.dsda.is, known.delta.is) (Slope.slope_number known.element-table-2.value known.element-table.value
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+      known.args.s_full known.args.a_full (small_500 _ known.ranges.s_full.0 known.requires.args.0.2)
+      (positive_finite known.args.a_full known.requires.args.0.1 known.requires.args.0.0) known.requires.args.0.0)
+
+pub tabular_dsda_guarded-not_nan_sub-dsda {𝓁} : tabular_dsda_guarded-not_nan_sub-dsda-goal {𝓁}
+tabular_dsda_guarded-not_nan_sub-dsda known =
+    number 2 _ (Slope.rise known.element-table-2.value known.element-table.value
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is))
+
+pub tabular_dsda_guarded-not_nan_div-dsda {𝓁} : tabular_dsda_guarded-not_nan_div-dsda-goal {𝓁}
+tabular_dsda_guarded-not_nan_div-dsda known =
+    rw known.delta.is (number 8 _ (Slope.steep known.element-table-2.value known.element-table.value
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)))
+
+pub tabular_dsda_guarded-not_nan_mul-result {𝓁} : tabular_dsda_guarded-not_nan_mul-result-goal {𝓁}
+tabular_dsda_guarded-not_nan_mul-result known =
+    rw (known.dsda.is, known.delta.is) (number 508 _ (Slope.scaled known.element-table-2.value known.element-table.value
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+      known.args.s_full known.args.a_full (small_500 _ known.ranges.s_full.0 known.requires.shape.2)
+      (positive_finite known.args.a_full known.requires.shape.1 known.requires.shape.0) known.requires.shape.0))
+
+pub tabular_dsda_guarded-not_nan_div-result {𝓁} : tabular_dsda_guarded-not_nan_div-result-goal {𝓁}
+tabular_dsda_guarded-not_nan_div-result known =
+    rw (known.dsda.is, known.delta.is) (subst (λ b. T (not b)) (sym (Slope.slope_number known.element-table-2.value known.element-table.value
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+      known.args.s_full known.args.a_full (small_500 _ known.ranges.s_full.0 known.requires.shape.2)
+      (positive_finite known.args.a_full known.requires.shape.1 known.requires.shape.0) known.requires.shape.0)) tt)
+
+pub tabular_dsda_guarded-returns-clause-not_nan {𝓁} : tabular_dsda_guarded-returns-clause-not_nan-goal {𝓁}
+tabular_dsda_guarded-returns-clause-not_nan known =
+    rw (known.dsda.is, known.delta.is) (Slope.slope_number known.element-table-2.value known.element-table.value
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table-2.value.0 known.element-table-2.is)
+      (element_small known.args.table.now known.requires.table_ok _ _ known.ranges-table.value.0 known.element-table.is)
+      known.args.s_full known.args.a_full (small_500 _ known.ranges.s_full.0 known.requires.shape.2)
+      (positive_finite known.args.a_full known.requires.shape.1 known.requires.shape.0) known.requires.shape.0)
+
+pub tabular_dsda-cast-i {𝓁} : tabular_dsda-cast-i-goal {𝓁}
+tabular_dsda-cast-i known =
+    let dom : InDomain known.alpha.result = subst InDomain (sym known.alpha.is) known.requires.args.1 in
+    let it = index_of known.alpha.result known.trunc.result known.alpha.range.0 dom
+        (subst (λ d. canonicalize known.trunc.result ≡ to_whole toward_zero binary64 (div binary64 known.alpha.result d))
+          known.delta.is known.trunc.ensures.value) in
+    (it.is_whole, rw (it.cast, known.wide_words.address_space) (omega, omega (it.few)))
+
+pub tabular_dsda-returns {𝓁} : tabular_dsda-returns-goal {𝓁}
+tabular_dsda-returns known =
+    let dom : InDomain known.alpha.result = subst InDomain (sym known.alpha.is) known.requires.args.1 in
+    let it = index_of known.alpha.result known.trunc.result known.alpha.range.0 dom
+        (subst (λ d. canonicalize known.trunc.result ≡ to_whole toward_zero binary64 (div binary64 known.alpha.result d))
+          known.delta.is known.trunc.ensures.value) in
+    let t = known.args.table.now in
+    let same : known.i.result ≡ it.n = known.i.is ∙ rw it.cast refl in
+    let kept : known.if-i.i ≡ cond (leb 50 known.i.result) 49 known.i.result = elim known.if-i.branch [
+      | inl way ↦ way.i-is ∙ way.i-2.is ∙ Slope.clamp_high known.i.result (omega only way.if-i.is)
+      | inr way ↦ way.i-is ∙ Slope.clamp_low known.i.result (omega only way.if-i.is)
+    ] in
+    let spec : to_signed 64 (div binary64 (div binary64 known.args.a known.args.a_full) delta) ≡ pos it.n =
+      subst (λ z. to_signed 64 (div binary64 z delta) ≡ pos it.n) known.alpha.is it.spec in
+    rw (known.dsda.is, known.delta.is) (
+      Slope.slope_value t known.args.a_full known.args.s_full _ _ known.i.result known.if-i.i kept
+        known.element-table-2.is known.element-table.is)
+      ∙ ap (dsda_at t known.args.a_full known.args.s_full) same
+      ∙ sym (ap (dsda_from t known.args.a_full known.args.s_full) spec)
+
+pub tabular_dsda_guarded-cast-i {𝓁} : tabular_dsda_guarded-cast-i-goal {𝓁}
+tabular_dsda_guarded-cast-i known =
+    let a = known.args.a in
+    let f = known.args.a_full in
+    let q = div binary64 a f in
+    let ratio : known.alpha.result ≡ q =
+      known.alpha.is ∙ rw (known.new.ensures.value, known.new-2.ensures.value) (Slope.div_canonical a f) in
+    let above : lt fzero q ≡ true =
+      subst (λ z. lt fzero z ≡ true) ratio (subst (λ z. lt z known.alpha.result ≡ true) known.new-3.ensures.value known.if-not-alpha-new.is) in
+    let below : lt one q ≡ false =
+      subst (λ z. lt one z ≡ false) ratio (subst (λ z. lt z known.alpha.result ≡ false) known.new-else-not-alpha-new.ensures.value known.if-alpha-new.is) in
+    let it = index_of q known.trunc.result (div-fits binary64 a f) (Slope.between q above below)
+        (subst (λ d. canonicalize known.trunc.result ≡ to_whole toward_zero binary64 (div binary64 q d))
+          known.delta.is known.trunc.ensures.value) in
+    (it.is_whole, rw (it.cast, known.wide_words.address_space) (omega, omega (it.few)))
+
+pub tabular_dsda_guarded-returns {𝓁} : tabular_dsda_guarded-returns-goal {𝓁}
+tabular_dsda_guarded-returns known =
+    let a = known.args.a in
+    let f = known.args.a_full in
+    let q = div binary64 a f in
+    let ratio : known.alpha.result ≡ q =
+      known.alpha.is ∙ rw (known.new.ensures.value, known.new-2.ensures.value) (Slope.div_canonical a f) in
+    let t = known.args.table.now in
+    let s = known.args.s_full in
+    let i0 = known.if-not-alpha-new.i in
+    let kept : known.if-i.i ≡ cond (leb 50 known.if-not-alpha-new.i) 49 known.if-not-alpha-new.i = elim known.if-i.branch [
+      | inl way ↦ way.i-is ∙ way.i.is ∙ Slope.clamp_high known.if-not-alpha-new.i (omega only way.if-i.is)
+      | inr way ↦ way.i-is ∙ Slope.clamp_low known.if-not-alpha-new.i (omega only way.if-i.is)
+    ] in
+    let chosen : dsda_at t f s i0 ≡ tabular_dsda_guarded t f s a = elim known.if-not-alpha-new.branch [
+      | inl low ↦
+          let h : lt fzero q ≡ false =
+            subst (λ z. lt fzero z ≡ false) ratio (subst (λ z. lt z known.alpha.result ≡ false) known.new-3.ensures.value low.if-not-alpha-new.is) in
+          ap (dsda_at t f s) low.i-is ∙ Slope.first_segment t f s a h
+      | inr up ↦
+          let above : lt fzero q ≡ true =
+            subst (λ z. lt fzero z ≡ true) ratio (subst (λ z. lt z known.alpha.result ≡ true) known.new-3.ensures.value up.if-not-alpha-new.is) in
+          elim up.if-alpha-new.branch [
+            | inl past ↦
+                let h : lt one q ≡ true =
+                  subst (λ z. lt one z ≡ true) ratio (subst (λ z. lt z known.alpha.result ≡ true) up.new-else-not-alpha-new.ensures.value past.if-alpha-new.is) in
+                ap (dsda_at t f s) (up.i-is ∙ past.i-is ∙ past.i.is) ∙ Slope.last_segment t f s a above h
+            | inr inside ↦
+                let below : lt one q ≡ false =
+                  subst (λ z. lt one z ≡ false) ratio (subst (λ z. lt z known.alpha.result ≡ false) up.new-else-not-alpha-new.ensures.value inside.if-alpha-new.is) in
+                let it = index_of q inside.trunc.result (div-fits binary64 a f) (Slope.between q above below)
+        (subst (λ d. canonicalize inside.trunc.result ≡ to_whole toward_zero binary64 (div binary64 q d))
+          known.delta.is inside.trunc.ensures.value) in
+                let same : up.if-alpha-new.i ≡ it.n = inside.i-is ∙ rw it.cast refl in
+                ap (dsda_at t f s) (up.i-is ∙ same)
+                  ∙ Slope.inner_segment t f s a it.n above below it.spec
+          ]
+    ] in
+    rw (known.dsda.is, known.delta.is) (
+      Slope.slope_value t f s _ _ i0 known.if-i.i kept known.element-table-2.is known.element-table.is)
+      ∙ chosen

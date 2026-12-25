@@ -453,6 +453,10 @@ InDomain x = in_domain x ≡ true
 abbrev pub NotNan : Float → Type 0
 NotNan x = is_nan x ≡ false
 
+-- Finite, and no larger than 2^68 in size: what `lookup` gives on a moderate table.
+abbrev pub Moderate : Float → Type 0
+Moderate x = le (with_sign false x) (fin false 1 (pos 68)) ≡ true
+
 -- Every entry finite with magnitude at most 2. All three circular tables pass (R_Circ peaks at 1.2172).
 abbrev pub bounded : List Float → Bool
 bounded [] = true

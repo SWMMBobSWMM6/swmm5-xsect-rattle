@@ -2,7 +2,7 @@
 -- a bound, so a chain of them never overflows and never makes a NaN.
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌ as ◌+ℕ◌, ◌*◌ as ◌*ℕ◌, ◌≤◌ as ◌≤ℕ◌, ◌<◌ as ◌<ℕ◌, ◌^◌
 use RattleFloats.Ieee as F
-from RattleFloats.Ieee use Float, binary64, fin, finite, fits, inf, is_nan, nan, with_sign
+from RattleFloats.Ieee use Float, binary64, down, fin, finite, fits, inf, is_nan, nan, up, with_sign
 from RattleFloats.Proofs.ErrorFree use
     Good, Held-two^, add_good, div-fits, in_range, mul_good, sub_good, with_sign-fits
 from RattleFloats.Proofs.FloatOps use abs_val, div_val, le_iff
@@ -11,7 +11,10 @@ from RattleFloats.Proofs.Whole use of_int_exact
 from RattleFloats.Solve.Rat use atom, follows, lin, multiple, ◌&◌
 from RattleFloats.Support.Numbers use T
 from RattleFloats.Value use IsFinite, fl, val
-from RattleIntegers.Integer use pos
+from RattleIeee.Arithmetic use unlike
+from RattleIntegers.Integer use pos, ℤ
+from RattleSep.Proofs.Ieee.Nan use is_nan-round
+from native.Bool use eqb
 from native.Nat use le_trans, pow-add, pow-le-pow_right, pow-suc
 from reals.Rational.Rat use abs, inv, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 use reals.Rational.RatLaws as QL
@@ -164,3 +167,27 @@ pub small_of_le : (k : ℕ) (x b : Float)
 small_of_le k x b X fit B is h =
     let (p, v) = abs_val x X in
     ((X, fit), subst₂ ◌≤◌ v is ((le_iff _ b p B).0 h))
+
+-- And back to a comparison.
+pub le_of_small : (k : ℕ) (x b : Float)
+    → Small k x → IsFinite b → val b ≡ nat (2 ^ k)
+    → T (F.le (with_sign false x) b)
+le_of_small k x b X B is =
+    let (p, v) = abs_val x X.0.0 in
+    (le_iff _ b p B).1 (subst₂ ◌≤◌ (sym v) (sym is) X.1)
+
+never_above : (t : Bool) (d : ℤ) → F.lt (F.of_bits binary64 0) (fin t 0 d) ≡ true → ⊥
+never_above t d above = grind_qf only above
+
+-- A finite float over a nonzero finite one is a number, though it can be infinite.
+pub quotient_number : (x y : Float)
+    → IsFinite x → IsFinite y → F.lt (F.of_bits binary64 0) y ≡ true
+    → is_nan (F.div binary64 x y) ≡ false
+quotient_number (fin s m e) (fin t zero d) _ _ above = absurd (never_above t d above)
+quotient_number (fin s m e) (fin t (suc n) d) _ _ _ =
+    let test : eqb (suc n) 0 ≡ false = grind in
+    rw test (is_nan-round binary64 (unlike s t) (m *ℕ up e *ℕ down d) (suc n *ℕ up d *ℕ down e))
+quotient_number (inf _) _ X _ _ = absurd X
+quotient_number (nan _ _ _) _ X _ _ = absurd X
+quotient_number (fin _ _ _) (inf _) _ Y _ = absurd Y
+quotient_number (fin _ _ _) (nan _ _ _) _ Y _ = absurd Y

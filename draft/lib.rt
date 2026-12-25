@@ -7,9 +7,6 @@
 
 use core::num::MaybeNan;
 
-/// Acceleration of gravity in the engine's internal US units (ft/s²), `GRAVITY` in consts.h.
-pub const GRAVITY: f64 = 32.2;
-
 /// EPA's `lookup()`, statement for statement and in C's order of operations.
 ///
 /// The one change from C: `i = (int)(x / delta)` becomes `(x / delta).trunc() as usize`. In C an
@@ -23,6 +20,7 @@ pub fn lookup(x: f64, table: &[f64; 51]) -> f64
     requires table_ok { specs.ModerateTable table.now }
     ensures value { result ≡ specs.lookup table.now x }
     ensures not_nan { specs.NotNan result }
+    ensures size { specs.Moderate result }
 {
     // --- find which segment of table contains x
     let delta = 1.0 / (51.0 - 1.0);
@@ -153,6 +151,9 @@ fn circ_width(y: f64, y_full: f64, w_max: f64) -> f64
 {
     w_max * lookup(y / y_full, &W_CIRC)
 }
+
+/// Acceleration of gravity in the engine's internal US units (ft/s²), `GRAVITY` in consts.h.
+pub const GRAVITY: f64 = 32.2;
 
 /// `getQcritical()` with target 0: the critical flow a·√(g·a/w) at depth `yc`, or -0.0 where
 /// the width is not positive.
